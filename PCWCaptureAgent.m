@@ -23,7 +23,7 @@ static BOOL gCapturing=NO, gStopping=NO, gFinishing=NO;
 static NSUInteger gGeneration=0, gAcceptedFrames=0;
 static CFTimeInterval gLastSample=0;
 
-static void PCWPost(const char *name) { notify_post(name); }
+static void PCWPost(const char *name) { NSLog(@"[ScrollShotCC] notify %s",name); notify_post(name); }
 
 static BOOL PCWIsForegroundUIKitApp(void) {
     NSString *bundleID=NSBundle.mainBundle.bundleIdentifier;

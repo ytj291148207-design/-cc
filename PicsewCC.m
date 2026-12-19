@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <notify.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import <string.h>
 #import <stdlib.h>
 
@@ -141,6 +142,10 @@ static UIImage *PCWLoadGlyph(void) {
 
 #pragma mark - Standalone foreground capture agent control
 
+static void PCWVibrate(void) {
+    AudioServicesPlaySystemSound(4095); // SystemSoundID kSystemSoundID_Vibrate
+}
+
 static void PCWSetSelectedProgrammatically(BOOL selected) {
     if (!gPCWModule) return;
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ PCWSetSelectedProgrammatically(selected); }); return; }
@@ -153,6 +158,7 @@ static void PCWSetSelectedProgrammatically(BOOL selected) {
 static void PCWFinishRecording(void) {
     if (!gPCWRecordingActive && !gPCWStartPending) return;
     gPCWRecordingActive=NO; gPCWStartPending=NO; gPCWStartGeneration++;
+    PCWVibrate();
     [gPCWStartTimeout invalidate]; gPCWStartTimeout=nil;
     [gPCWStopTimeout invalidate]; gPCWStopTimeout=nil;
     PCWSetSelectedProgrammatically(NO);
@@ -191,7 +197,6 @@ static void PCWRequestCaptureStop(void) {
 @property (nonatomic, strong) CCUIContentModuleContext *pcwContext;
 - (void)forceInactive;
 - (void)dismissControlCenter;
-- (void)dismissControlCenter;
 @end
 
 @implementation PicsewCC
@@ -203,7 +208,7 @@ static void PCWRequestCaptureStop(void) {
         notify_register_dispatch(kPCWCaptureStarted,&gPCWStartedToken,dispatch_get_main_queue(),^(__unused int t){
             if(!gPCWStartPending) return;
             [gPCWStartTimeout invalidate]; gPCWStartTimeout=nil;
-            gPCWStartPending=NO; gPCWRecordingActive=YES; PCWSetSelectedProgrammatically(YES);
+            gPCWStartPending=NO; gPCWRecordingActive=YES; PCWVibrate(); PCWSetSelectedProgrammatically(YES);
         });
         notify_register_dispatch(kPCWCaptureFinished,&gPCWFinishedToken,dispatch_get_main_queue(),^(__unused int t){ PCWFinishRecording(); });
         notify_register_dispatch(kPCWCaptureFailed,&gPCWFailedToken,dispatch_get_main_queue(),^(__unused int t){ PCWFinishRecording(); });

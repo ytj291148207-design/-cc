@@ -84,5 +84,7 @@
 			<integer>1</integer>
 		</dict>
 	</dict>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存滚动长截图到照片图库</string>
 </dict>
 </plist>
