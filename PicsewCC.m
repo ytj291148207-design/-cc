@@ -1,0 +1,299 @@
+#import <UIKit/UIKit.h>
+#import <ControlCenterUIKit/CCUIToggleModule.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <notify.h>
+#import <string.h>
+#import <stdlib.h>
+
+static const char kPCWCaptureStart[]="com.minis.picsewcc.capture.start";
+static const char kPCWCaptureStop[]="com.minis.picsewcc.capture.stop";
+static const char kPCWCaptureStarted[]="com.minis.picsewcc.capture.started";
+static const char kPCWCaptureFinished[]="com.minis.picsewcc.capture.finished";
+static const char kPCWCaptureFailed[]="com.minis.picsewcc.capture.failed";
+static NSString * const kPCWSettingsPath = @"/var/mobile/Library/Preferences/com.minis.picsewcc.plist";
+static NSString * const kPCWIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
+static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
+
+// Stock CC toggle glyph image view is anchored at the tile origin. Use a
+// tile-sized transparent canvas and center the logo inside it, so the P stays
+// visually centered at every icon size.
+static const CGFloat kPCWTileCanvasSize = 56.0;
+
+@interface CCUIContentModuleContext : NSObject
+- (id)delegate;
+- (void)dismissModule;
+@end
+
+static id gPCWModule = nil;
+static BOOL gPCWRecordingActive = NO;
+static BOOL gPCWStartPending = NO;
+static BOOL gPCWSuppressSelection = NO;
+static NSUInteger gPCWStartGeneration = 0;
+static int gPCWIconToken = -1;
+static NSTimer *gPCWStartTimeout=nil, *gPCWStopTimeout=nil;
+static int gPCWStartedToken=-1, gPCWFinishedToken=-1, gPCWFailedToken=-1;
+
+#pragma mark - Settings and glyph
+
+static CGFloat PCWConfiguredIconSize(void) {
+    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:kPCWSettingsPath];
+    NSNumber *value = [dict[@"iconSize"] isKindOfClass:[NSNumber class]] ? dict[@"iconSize"] : nil;
+    CGFloat size = value ? value.doubleValue : 24.0;
+    if (size < 8.0 || size > 48.0) size = 24.0;
+    return size;
+}
+
+static UIImage *PCWCropTransparentGlyph(UIImage *image) {
+    CGImageRef cgImage = image.CGImage;
+    if (!cgImage) return image;
+    NSUInteger width = CGImageGetWidth(cgImage);
+    NSUInteger height = CGImageGetHeight(cgImage);
+    if (width < 2 || height < 2) return image;
+
+    NSUInteger bytesPerRow = width;
+    uint8_t *alpha = calloc(height * bytesPerRow, sizeof(uint8_t));
+    if (!alpha) return image;
+    CGContextRef context = CGBitmapContextCreate(alpha, width, height, 8, bytesPerRow, NULL, kCGImageAlphaOnly);
+    if (!context) {
+        free(alpha);
+        return image;
+    }
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), cgImage);
+
+    NSUInteger minX = width, minY = height, maxX = 0, maxY = 0;
+    for (NSUInteger y = 0; y < height; y++) {
+        for (NSUInteger x = 0; x < width; x++) {
+            // Ignore faint glow. The Picsew logo has a soft right-side glow;
+            // centering only the solid body avoids an optical left shift.
+            if (alpha[y * bytesPerRow + x] <= 96) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+    }
+    CGContextRelease(context);
+    free(alpha);
+    if (minX == width || minY == height) return image;
+
+    CGRect crop = CGRectMake(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    CGImageRef cropped = CGImageCreateWithImageInRect(cgImage, crop);
+    if (!cropped) return image;
+    UIImage *result = [UIImage imageWithCGImage:cropped scale:image.scale orientation:image.imageOrientation];
+    CGImageRelease(cropped);
+    return result;
+}
+
+static UIImage *PCWCreateGlyphCanvas(UIImage *image) {
+    if (!image) return nil;
+    CGFloat targetSize = PCWConfiguredIconSize();
+    CGFloat canvasSide = kPCWTileCanvasSize;
+    CGSize canvas = CGSizeMake(canvasSide, canvasSide);
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = UIScreen.mainScreen.scale;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvas format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGSize source = image.size;
+        if (source.width <= 0.0 || source.height <= 0.0) return;
+        CGFloat scale = MIN(targetSize / source.width, targetSize / source.height);
+        CGSize drawSize = CGSizeMake(source.width * scale, source.height * scale);
+        CGRect rect = CGRectMake((canvasSide - drawSize.width) / 2.0, (canvasSide - drawSize.height) / 2.0, drawSize.width, drawSize.height);
+        [image drawInRect:rect];
+    }];
+}
+
+static UIImage *PCWLoadCustomGlyph(void) {
+    NSString *bundlePath = [[NSBundle bundleForClass:NSClassFromString(@"PicsewCC") ?: [NSObject class]] bundlePath];
+    NSMutableArray<NSString *> *roots = [NSMutableArray array];
+    if (bundlePath) [roots addObject:[bundlePath stringByAppendingPathComponent:@"CustomIcons"]];
+    [roots addObject:kPCWIconDirectory];
+    NSArray<NSArray *> *candidates = @[
+        @[@"Icon@3x.png", @3.0],
+        @[@"Glyph@3x.png", @3.0],
+        @[@"Icon@2x.png", @2.0],
+        @[@"Glyph@2x.png", @2.0],
+        @[@"Icon.png", @1.0],
+        @[@"Glyph.png", @1.0]
+    ];
+    for (NSString *customRoot in roots) {
+        for (NSArray *candidate in candidates) {
+            NSString *path = [customRoot stringByAppendingPathComponent:candidate[0]];
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            if (!data) continue;
+            UIImage *image = [UIImage imageWithData:data scale:[candidate[1] doubleValue]];
+            if (image.CGImage) return image;
+        }
+    }
+    return nil;
+}
+
+static UIImage *PCWLoadGlyph(void) {
+    UIImage *image = PCWLoadCustomGlyph();
+    if (!image) {
+        NSBundle *bundle = [NSBundle bundleForClass:NSClassFromString(@"PicsewCC") ?: [NSObject class]];
+        image = [UIImage imageNamed:@"Icon" inBundle:bundle compatibleWithTraitCollection:nil];
+    }
+    if (!image) return nil;
+    return PCWCreateGlyphCanvas(PCWCropTransparentGlyph(image));
+}
+
+#pragma mark - Standalone foreground capture agent control
+
+static void PCWSetSelectedProgrammatically(BOOL selected) {
+    if (!gPCWModule) return;
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ PCWSetSelectedProgrammatically(selected); }); return; }
+    gPCWSuppressSelection=YES;
+    if (!selected && [gPCWModule respondsToSelector:@selector(forceInactive)]) ((void (*)(id,SEL))objc_msgSend)(gPCWModule,@selector(forceInactive));
+    else ((void (*)(id,SEL,BOOL))objc_msgSend)(gPCWModule,@selector(setSelected:),selected);
+    gPCWSuppressSelection=NO;
+}
+
+static void PCWFinishRecording(void) {
+    if (!gPCWRecordingActive && !gPCWStartPending) return;
+    gPCWRecordingActive=NO; gPCWStartPending=NO; gPCWStartGeneration++;
+    [gPCWStartTimeout invalidate]; gPCWStartTimeout=nil;
+    [gPCWStopTimeout invalidate]; gPCWStopTimeout=nil;
+    PCWSetSelectedProgrammatically(NO);
+}
+
+static void PCWRequestCaptureStart(void) {
+    if (gPCWRecordingActive || gPCWStartPending) return;
+    gPCWStartPending=YES;
+    NSUInteger generation=++gPCWStartGeneration;
+    dispatch_async(dispatch_get_main_queue(), ^{ ((void (*)(id,SEL))objc_msgSend)(gPCWModule,@selector(dismissControlCenter)); });
+    gPCWStartTimeout=[NSTimer scheduledTimerWithTimeInterval:8.0 repeats:NO block:^(__unused NSTimer *t){
+        if(gPCWStartPending && generation==gPCWStartGeneration) PCWFinishRecording();
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.75*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if(gPCWStartPending && generation==gPCWStartGeneration) notify_post(kPCWCaptureStart);
+    });
+}
+
+static void PCWRequestCaptureStop(void) {
+    if(gPCWStartPending && !gPCWRecordingActive){
+        notify_post(kPCWCaptureStop);
+        PCWFinishRecording();
+        return;
+    }
+    if(!gPCWRecordingActive) return;
+    [gPCWStopTimeout invalidate];
+    gPCWStopTimeout=[NSTimer scheduledTimerWithTimeInterval:45.0 repeats:NO block:^(__unused NSTimer *t){ PCWFinishRecording(); }];
+    notify_post(kPCWCaptureStop);
+}
+
+#pragma mark - Module
+
+@interface PicsewCC : CCUIToggleModule {
+    BOOL _selected;
+}
+@property (nonatomic, strong) CCUIContentModuleContext *pcwContext;
+- (void)forceInactive;
+- (void)dismissControlCenter;
+- (void)dismissControlCenter;
+@end
+
+@implementation PicsewCC
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        gPCWModule = self;
+        notify_register_dispatch(kPCWCaptureStarted,&gPCWStartedToken,dispatch_get_main_queue(),^(__unused int t){
+            if(!gPCWStartPending) return;
+            [gPCWStartTimeout invalidate]; gPCWStartTimeout=nil;
+            gPCWStartPending=NO; gPCWRecordingActive=YES; PCWSetSelectedProgrammatically(YES);
+        });
+        notify_register_dispatch(kPCWCaptureFinished,&gPCWFinishedToken,dispatch_get_main_queue(),^(__unused int t){ PCWFinishRecording(); });
+        notify_register_dispatch(kPCWCaptureFailed,&gPCWFailedToken,dispatch_get_main_queue(),^(__unused int t){ PCWFinishRecording(); });
+        notify_register_dispatch(kPCWIconChangedNotification, &gPCWIconToken, dispatch_get_main_queue(), ^(__unused int token) {
+            if (!gPCWModule) return;
+            if ([gPCWModule respondsToSelector:@selector(reconfigureView)]) {
+                ((void (*)(id, SEL))objc_msgSend)(gPCWModule, @selector(reconfigureView));
+            }
+            [gPCWModule refreshState];
+            NSLog(@"[PicsewCC] tile glyph refreshed");
+        });
+    }
+    return self;
+}
+
+- (UIImage *)iconGlyph {
+    UIImage *glyph = PCWLoadGlyph();
+    return glyph ?: [UIImage systemImageNamed:@"record.circle"];
+}
+
+- (UIImage *)selectedIconGlyph {
+    UIImage *glyph = PCWLoadGlyph();
+    return glyph ?: [UIImage systemImageNamed:@"record.circle.fill"];
+}
+
+- (UIColor *)selectedColor { return UIColor.systemRedColor; }
+- (BOOL)isSelected { return _selected; }
+
+- (void)setContentModuleContext:(id)context {
+    _pcwContext = (CCUIContentModuleContext *)context;
+}
+
+- (void)dismissControlCenter {
+    id context = self.pcwContext;
+    if (!context) return;
+    // CCUIContentModuleContext's dismissModule only dismisses expanded content.
+    // The actual Control Center overlay is dismissed by its delegate.
+    id delegate = [context respondsToSelector:@selector(delegate)] ? ((id (*)(id, SEL))objc_msgSend)(context, @selector(delegate)) : nil;
+    SEL dismissSel = NSSelectorFromString(@"dismissControlCenterForContentModuleContext:");
+    if (delegate && [delegate respondsToSelector:dismissSel]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(delegate, dismissSel, context);
+        return;
+    }
+    if ([context respondsToSelector:@selector(dismissModule)]) {
+        ((void (*)(id, SEL))objc_msgSend)(context, @selector(dismissModule));
+    }
+}
+
+- (void)forceInactive {
+    _selected = NO;
+    // CCUIToggleModule keeps its own selected state as well. Synchronize it so
+    // the tile really turns off after the broadcast ends.
+    [super setSelected:NO];
+    [super refreshState];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self->_selected = NO;
+        [super refreshState];
+    });
+}
+
+- (void)setSelected:(BOOL)selected {
+    _selected = selected;
+    [super setSelected:selected];
+    [super refreshState];
+    if (gPCWSuppressSelection) return;
+
+    if (!selected) {
+        if (gPCWRecordingActive) {
+            NSLog(@"[PicsewCC] second tap: stopping broadcast");
+            PCWRequestCaptureStop();
+            return;
+        }
+        if (gPCWStartPending) {
+            gPCWStartPending = NO;
+            gPCWStartGeneration++;
+            NSLog(@"[PicsewCC] delayed start cancelled");
+        }
+        return;
+    }
+
+    if (gPCWRecordingActive || gPCWStartPending) return;
+
+    dispatch_async(dispatch_get_main_queue(), ^{ [self dismissControlCenter]; });
+
+    gPCWStartPending = YES;
+    NSUInteger generation = ++gPCWStartGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!gPCWStartPending || generation != gPCWStartGeneration) return;
+        gPCWStartPending = NO;
+        PCWRequestCaptureStart();
+    });
+}
+@end
