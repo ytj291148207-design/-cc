@@ -45,19 +45,21 @@ static const CGFloat kPCWTileCanvasSize = 56.0;
 
 static id gPCWModule = nil;
 static BOOL gPCWRecordingActive = NO;
-static BOOL gPCWStopPending = NO;
-static BOOL gPCWStopHapticPlayed = NO;
 static BOOL gPCWSuppressSelection = NO;
 static BOOL gPCWSaving = NO;
 static NSUInteger gPCWStartGeneration = 0;
 static int gPCWIconToken = -1;
 static NSTimer *gPCWStartTimer = nil;
 static NSTimer *gPCWCaptureTimer = nil;
-static NSTimer *gPCWStopTimer = nil;
 static YJScrollShotAccumulator *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWFirstTick = 0;
+static CFTimeInterval gPCWLastChangeTime = 0;
+static CFTimeInterval gPCWLastCaptureTime = 0;
+static BOOL gPCWHasScrolled = NO;
+static UIImage *gPCWLastCompareImage = nil;
+static int gPCWIdleSeconds = 1;
 
 #pragma mark - Settings and glyph
 
@@ -179,32 +181,13 @@ static void PCWSetSelectedProgrammatically(BOOL selected) {
     gPCWSuppressSelection = NO;
 }
 
-static void PCWFinishCapture(void);
-
-static void PCWRequestStopCapture(void) {
-    if (!gPCWRecordingActive || gPCWSaving || gPCWStopPending) return;
-    gPCWStopPending = YES;
-    PCWVibrate(); // immediate stop feedback
-    gPCWStopHapticPlayed = YES;
-    [gPCWStopTimer invalidate];
-    gPCWStopTimer = [NSTimer scheduledTimerWithTimeInterval:0.9 repeats:NO block:^(__unused NSTimer *timer) {
-        if (!gPCWRecordingActive || !gPCWStopPending) return;
-        // CC animation is over; the capture timer can now stop before another
-        // screenshot pass sees the Control Center overlay.
-        PCWFinishCapture();
-    }];
-}
-
 static void PCWSaveAndFinish(UIImage *image, NSError *error);
 
 static void PCWFinishCapture(void) {
     if (!gPCWRecordingActive && !gPCWCaptureTimer && !gPCWAccumulator) return;
-    [gPCWStopTimer invalidate]; gPCWStopTimer = nil;
-    gPCWStopPending = NO;
+    if (gPCWSaving) return;
     gPCWSaving = YES;
-    gPCWStopPending = NO;
-    if (!gPCWStopHapticPlayed) PCWVibrate();
-    gPCWStopHapticPlayed = NO;
+    PCWVibrate(); // automatic stop feedback, no second tap required
     [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
     [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
     gPCWRecordingActive = NO;
@@ -261,23 +244,63 @@ static BOOL PCWControlCenterVisible(void) {
     return NO;
 }
 
+static BOOL PCWGlyphDiffer(UIImage *a, UIImage *b) {
+    if (!a || !b) return NO;
+    CGImageRef ca = a.CGImage, cb = b.CGImage;
+    if (!ca || !cb) return NO;
+    size_t aw = CGImageGetWidth(ca), ah = CGImageGetHeight(ca);
+    size_t bw = CGImageGetWidth(cb), bh = CGImageGetHeight(cb);
+    if (aw != bw || ah != bh || aw == 0 || ah == 0) return NO;
+    const size_t w = 48, h = 96;
+    uint8_t pa[w*h], pb[w*h];
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+    CGContextRef c1 = CGBitmapContextCreate(pa,w,h,8,w,cs,kCGImageAlphaNone);
+    CGContextRef c2 = CGBitmapContextCreate(pb,w,h,8,w,cs,kCGImageAlphaNone);
+    CGColorSpaceRelease(cs);
+    if (!c1 || !c2) { if (c1) CGContextRelease(c1); if (c2) CGContextRelease(c2); return NO; }
+    CGContextDrawImage(c1, CGRectMake(0,0,w,h), ca);
+    CGContextDrawImage(c2, CGRectMake(0,0,w,h), cb);
+    CGContextRelease(c1); CGContextRelease(c2);
+    size_t changed = 0;
+    for (size_t i = 0; i < w*h; i++) {
+        int d = (int)pa[i] - (int)pb[i];
+        if (d < 0) d = -d;
+        if (d > 2) changed++;
+    }
+    return changed > 40; // 0.9% of 4608 samples; ignores status-bar tick/clock noise
+}
+
 static void PCWTick(void) {
     if (!gPCWRecordingActive || !gPCWAccumulator) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - gPCWLastCaptureTime < 0.18) return;
+    gPCWLastCaptureTime = now;
     if (PCWControlCenterVisible()) return;
     UIImage *image = _UICreateScreenUIImage();
     if (!image) {
         NSLog(@"[ScrollshotCC] UICreateScreenUIImage returned nil");
-        if (gPCWFirstTick > 0 && CACurrentMediaTime() - gPCWFirstTick > 3.0) PCWFinishCapture();
+        if (gPCWFirstTick > 0 && now - gPCWFirstTick > 3.0) PCWFinishCapture();
         return;
     }
+    if (PCWGlyphDiffer(gPCWLastCompareImage, image)) {
+        gPCWLastChangeTime = now;
+        gPCWHasScrolled = YES;
+    }
+    gPCWLastCompareImage = image;
     dispatch_async(gPCWFrameQueue, ^{
-        // PCWFinishCapture appends its finalization block after this one on the
-        // same serial queue, so already-captured frames must drain before stitch.
         if (!gPCWAccumulator) return;
         [gPCWAccumulator addImage:image];
         gPCWFrameCount = gPCWAccumulator.frameCount;
         if (gPCWFrameCount >= 12) dispatch_async(dispatch_get_main_queue(), ^{ PCWFinishCapture(); });
     });
+    // Auto stop 1s after the page stops moving, and only after scrolling began.
+    CFTimeInterval idle = now - gPCWLastChangeTime;
+    if (gPCWHasScrolled && gPCWFrameCount >= 2 && idle > gPCWIdleSeconds) {
+        NSLog(@"[ScrollshotCC] idle %.2fs; auto-finishing with %lu frames", idle, (unsigned long)gPCWFrameCount);
+        PCWFinishCapture();
+        return;
+    }
+    if (now - gPCWFirstTick > 30.0) PCWFinishCapture();
 }
 
 static void PCWStartCapture(void) {
@@ -285,7 +308,14 @@ static void PCWStartCapture(void) {
     [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
     gPCWRecordingActive = YES;
     gPCWFrameCount = 0;
+    gPCWHasScrolled = NO;
+    gPCWLastCompareImage = nil;
     gPCWFirstTick = CACurrentMediaTime();
+    gPCWLastChangeTime = 0;
+    gPCWLastCaptureTime = 0;
+    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:kPCWSettingsPath];
+    NSNumber *idle = [prefs[@"idleSeconds"] isKindOfClass:[NSNumber class]] ? prefs[@"idleSeconds"] : nil;
+    gPCWIdleSeconds = idle ? MAX(1, MIN(10, idle.intValue)) : 1;
     if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
     YJScrollShotOptions *options = [YJScrollShotOptions defaultOptions];
     options.workingHeight = 480;
@@ -298,9 +328,8 @@ static void PCWStartCapture(void) {
     gPCWCaptureTimer = [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(__unused NSTimer *timer) {
         PCWTick();
     }];
-    PCWVibrate();
     PCWSetSelectedProgrammatically(YES);
-    NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started");
+    NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; auto stop after %ds idle", gPCWIdleSeconds);
 }
 
 #pragma mark - Module
@@ -383,18 +412,18 @@ static void PCWStartCapture(void) {
 
     if (gPCWSaving) return;
     if (!selected) {
-        if (gPCWRecordingActive) {
-            NSLog(@"[ScrollshotCC] stopping capture; wait for CC dismiss");
-            PCWRequestStopCapture();
-        }
+        // Auto-stop handles ending; a second tap during recording is ignored so
+        // the tile state stays locked to the capture session.
         return;
     }
 
     if (gPCWRecordingActive) return;
 
+    // Immediate feedback: haptic + dismiss CC, then capture after CC animates out.
+    PCWVibrate();
     dispatch_async(dispatch_get_main_queue(), ^{ [self dismissControlCenter]; });
     NSUInteger generation = ++gPCWStartGeneration;
-    gPCWStartTimer = [NSTimer scheduledTimerWithTimeInterval:0.65 repeats:NO block:^(__unused NSTimer *timer) {
+    gPCWStartTimer = [NSTimer scheduledTimerWithTimeInterval:0.55 repeats:NO block:^(__unused NSTimer *timer) {
         if (generation == gPCWStartGeneration) PCWStartCapture();
     }];
 }

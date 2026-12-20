@@ -83,6 +83,8 @@ static void PCWPostIconChanged(void) {
 @interface PCWSettingsController : UIViewController
 @property(nonatomic, strong) UILabel *iconSizeLabel;
 @property(nonatomic, strong) UISlider *iconSizeSlider;
+@property(nonatomic, strong) UILabel *idleLabel;
+@property(nonatomic, strong) UISlider *idleSlider;
 @end
 
 @implementation PCWSettingsController
@@ -119,6 +121,21 @@ static void PCWPostIconChanged(void) {
     self.iconSizeSlider.continuous = YES;
     [self.iconSizeSlider addTarget:self action:@selector(iconSizeChanged:) forControlEvents:UIControlEventValueChanged];
 
+    UILabel *idleTitle = [UILabel new];
+    idleTitle.translatesAutoresizingMaskIntoConstraints = NO;
+    idleTitle.text = @"停止后自动保存（秒）";
+    idleTitle.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    self.idleLabel = [UILabel new];
+    self.idleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.idleLabel.textColor = UIColor.secondaryLabelColor;
+    self.idleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.idleSlider = [UISlider new];
+    self.idleSlider.translatesAutoresizingMaskIntoConstraints = NO;
+    self.idleSlider.minimumValue = 1.0f;
+    self.idleSlider.maximumValue = 5.0f;
+    self.idleSlider.continuous = YES;
+    [self.idleSlider addTarget:self action:@selector(idleChanged:) forControlEvents:UIControlEventValueChanged];
+
     UIButton *iconButton = [UIButton buttonWithType:UIButtonTypeSystem];
     iconButton.translatesAutoresizingMaskIntoConstraints = NO;
     [iconButton setTitle:@"用 Filza 打开图标素材目录" forState:UIControlStateNormal];
@@ -141,6 +158,9 @@ static void PCWPostIconChanged(void) {
     [self.view addSubview:titleLabel];
     [self.view addSubview:self.iconSizeLabel];
     [self.view addSubview:self.iconSizeSlider];
+    [self.view addSubview:idleTitle];
+    [self.view addSubview:self.idleLabel];
+    [self.view addSubview:self.idleSlider];
     [self.view addSubview:iconButton];
     [self.view addSubview:refreshButton];
     [self.view addSubview:iconHint];
@@ -153,9 +173,16 @@ static void PCWPostIconChanged(void) {
         [self.iconSizeSlider.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
         [self.iconSizeSlider.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
         [self.iconSizeSlider.topAnchor constraintEqualToAnchor:self.iconSizeLabel.bottomAnchor constant:10],
+        [idleTitle.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
+        [idleTitle.topAnchor constraintEqualToAnchor:self.iconSizeSlider.bottomAnchor constant:24],
+        [self.idleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
+        [self.idleLabel.topAnchor constraintEqualToAnchor:idleTitle.bottomAnchor constant:8],
+        [self.idleSlider.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
+        [self.idleSlider.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
+        [self.idleSlider.topAnchor constraintEqualToAnchor:self.idleLabel.bottomAnchor constant:10],
         [iconButton.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
         [iconButton.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        [iconButton.topAnchor constraintEqualToAnchor:self.iconSizeSlider.bottomAnchor constant:24],
+        [iconButton.topAnchor constraintEqualToAnchor:self.idleSlider.bottomAnchor constant:24],
         [refreshButton.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
         [refreshButton.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
         [refreshButton.topAnchor constraintEqualToAnchor:iconButton.bottomAnchor constant:6],
@@ -167,6 +194,24 @@ static void PCWPostIconChanged(void) {
     float iconSize = PCWReadIconSize();
     self.iconSizeSlider.value = iconSize;
     [self updateIconSizeLabel:iconSize];
+    float idle = [PCWReadPrefs()[@"idleSeconds"] isKindOfClass:[NSNumber class]] ? [PCWReadPrefs()[@"idleSeconds"] floatValue] : 1.0f;
+    idle = MAX(1.0f, MIN(5.0f, idle));
+    self.idleSlider.value = idle;
+    [self updateIdleLabel:idle];
+}
+
+- (void)idleChanged:(UISlider *)slider {
+    float seconds = roundf(slider.value);
+    seconds = MAX(1.0f, MIN(5.0f, seconds));
+    slider.value = seconds;
+    NSMutableDictionary *dict = PCWReadPrefs();
+    dict[@"idleSeconds"] = @((NSInteger)seconds);
+    PCWWritePrefs(dict);
+    [self updateIdleLabel:seconds];
+}
+
+- (void)updateIdleLabel:(float)seconds {
+    self.idleLabel.text = [NSString stringWithFormat:@"页面停止滚动 %.0f 秒后自动保存", seconds];
 }
 
 - (void)iconSizeChanged:(UISlider *)slider {
