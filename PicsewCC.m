@@ -142,8 +142,6 @@ static UIImage *PCWLoadGlyph(void) {
 
 #pragma mark - SpringBoard full-screen capture
 
-static void PCWPost(const char *name) { notify_post(name); }
-
 static void PCWVibrate(void) {
     AudioServicesPlaySystemSound(4095);
 }
