@@ -49,9 +49,9 @@
 		<integer>2</integer>
 	</array>
 	<key>CFBundleShortVersionString</key>
-	<string>2.5.1</string>
+	<string>2.6.0</string>
 	<key>CFBundleVersion</key>
-	<string>251</string>
+	<string>260</string>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>

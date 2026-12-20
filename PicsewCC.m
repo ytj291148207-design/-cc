@@ -62,8 +62,13 @@ static NSTimeInterval gPCWIdleSeconds = 2.3;
 static NSInteger gPCWFrameTemplate = SSFrameTemplateNone;
 static BOOL gPCWCopyToPasteboard = NO;
 static UIWindow *gPCWHUDWindow = nil;
+static UIView *gPCWHUDPill = nil;
 static UILabel *gPCWHUDLabel = nil;
 static NSTimer *gPCWHUDTimer = nil;
+static NSLayoutConstraint *gPCWHUDWidthConstraint = nil;
+static NSLayoutConstraint *gPCWHUDHeightConstraint = nil;
+static NSLayoutConstraint *gPCWHUDCenterXConstraint = nil;
+static NSLayoutConstraint *gPCWHUDTopConstraint = nil;
 
 #pragma mark - HUD
 
@@ -90,33 +95,88 @@ static UIWindow *PCWHUDWindow(void) {
 
     UIView *pill = [UIView new];
     pill.translatesAutoresizingMaskIntoConstraints = NO;
-    pill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
-    pill.layer.cornerRadius = 24.0;
+    pill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.95];
+    pill.layer.cornerRadius = 19.0;
     pill.layer.masksToBounds = YES;
     pill.layer.borderWidth = 1.0;
     pill.layer.borderColor = [UIColor colorWithRed:0.10 green:0.68 blue:0.33 alpha:0.35].CGColor;
     [root.view addSubview:pill];
     UILabel *label = [UILabel new];
     label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.textColor = [UIColor colorWithRed:0.03 green:0.63 blue:0.27 alpha:1.0];
-    label.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold];
+    label.textColor = [UIColor colorWithRed:0.02 green:0.54 blue:0.22 alpha:1.0];
+    label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
     label.textAlignment = NSTextAlignmentCenter;
     label.adjustsFontSizeToFitWidth = YES;
     label.minimumScaleFactor = 0.72;
     label.numberOfLines = 1;
     [pill addSubview:label];
+
+    gPCWHUDWidthConstraint = [pill.widthAnchor constraintEqualToConstant:190.0];
+    gPCWHUDHeightConstraint = [pill.heightAnchor constraintEqualToConstant:38.0];
+    gPCWHUDCenterXConstraint = [pill.centerXAnchor constraintEqualToAnchor:root.view.centerXAnchor constant:0.0];
+    gPCWHUDTopConstraint = [pill.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:10.0];
     [NSLayoutConstraint activateConstraints:@[
-        [pill.centerXAnchor constraintEqualToAnchor:root.view.centerXAnchor],
-        [pill.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:10.0],
-        [pill.widthAnchor constraintEqualToConstant:250.0],
-        [pill.heightAnchor constraintEqualToConstant:48.0],
-        [label.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:14.0],
-        [label.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-14.0],
+        gPCWHUDCenterXConstraint,
+        gPCWHUDTopConstraint,
+        gPCWHUDWidthConstraint,
+        gPCWHUDHeightConstraint,
+        [label.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:12.0],
+        [label.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-12.0],
         [label.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor]
     ]];
+    gPCWHUDPill = pill;
     gPCWHUDLabel = label;
     gPCWHUDWindow = window;
     return window;
+}
+
+static UIColor *PCWHUDColorFromHex(NSString *hex, UIColor *fallback) {
+    if (![hex isKindOfClass:[NSString class]]) return fallback;
+    const char *s = hex.UTF8String;
+    if (!s) return fallback;
+    if (*s == '#') s++;
+    size_t len = strlen(s);
+    if (len != 6 && len != 8) return fallback;
+    unsigned int v = 0;
+    for (size_t i = 0; i < len; i++) {
+        int c = s[i], n;
+        if (c >= '0' && c <= '9') n = c - '0';
+        else if (c >= 'a' && c <= 'f') n = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') n = c - 'A' + 10;
+        else return fallback;
+        v = (v << 4) | (unsigned int)n;
+    }
+    if (len == 6) {
+        return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0
+                               green:((v >> 8) & 0xFF) / 255.0
+                                blue:(v & 0xFF) / 255.0 alpha:1.0];
+    }
+    return [UIColor colorWithRed:((v >> 24) & 0xFF) / 255.0
+                           green:((v >> 16) & 0xFF) / 255.0
+                            blue:((v >> 8) & 0xFF) / 255.0
+                           alpha:(v & 0xFF) / 255.0];
+}
+
+static void PCWHUDApplySettings(void) {
+    if (!gPCWHUDPill || !gPCWHUDLabel) return;
+    CGFloat width = fmax(120.0, fmin(340.0, PCWConfigDouble(@"hudWidth", 190.0)));
+    CGFloat height = fmax(28.0, fmin(72.0, PCWConfigDouble(@"hudHeight", 38.0)));
+    CGFloat dx = fmax(-140.0, fmin(140.0, PCWConfigDouble(@"hudHorizontalOffset", 0.0)));
+    CGFloat top = fmax(0.0, fmin(220.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
+    gPCWHUDWidthConstraint.constant = width;
+    gPCWHUDHeightConstraint.constant = height;
+    gPCWHUDCenterXConstraint.constant = dx;
+    gPCWHUDTopConstraint.constant = top;
+    UIColor *textColor = PCWHUDColorFromHex(PCWConfigString(@"hudTextColor", @"058A38FF"),
+        [UIColor colorWithRed:0.02 green:0.54 blue:0.22 alpha:1.0]);
+    UIColor *bgColor = PCWHUDColorFromHex(PCWConfigString(@"hudBackgroundColor", @"FFFFFFF2"),
+        [UIColor colorWithWhite:1.0 alpha:0.95]);
+    gPCWHUDPill.backgroundColor = bgColor;
+    gPCWHUDPill.layer.cornerRadius = height / 2.0;
+    gPCWHUDPill.layer.borderColor = [textColor colorWithAlphaComponent:0.35].CGColor;
+    gPCWHUDLabel.textColor = textColor;
+    gPCWHUDLabel.font = [UIFont systemFontOfSize:fmax(11.0, fmin(17.0, height * 0.36))
+                                         weight:UIFontWeightSemibold];
 }
 
 static void PCWHUDHide(void) {
@@ -134,6 +194,7 @@ static void PCWHUDShow(NSString *text, NSTimeInterval duration) {
     }
     UIWindow *window = PCWHUDWindow();
     if (gPCWHUDTimer) { [gPCWHUDTimer invalidate]; gPCWHUDTimer = nil; }
+    PCWHUDApplySettings();
     gPCWHUDLabel.text = text;
     window.hidden = NO;
     window.alpha = 1.0;
