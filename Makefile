@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = PicsewCC
 PicsewCC_BUNDLE_EXTENSION = bundle
-PicsewCC_FILES = PicsewCC.m SSScrollStitcher.mm
+PicsewCC_FILES = PicsewCC.m SSScrollStitcher.mm SSFrameRenderer.m PCWConfig.m
 PicsewCC_RESOURCE_DIRS = Resources
 PicsewCC_CFLAGS = -fobjc-arc -O2 -Wno-deprecated-declarations
 PicsewCC_FRAMEWORKS = UIKit CoreGraphics QuartzCore Photos AudioToolbox AVFoundation
@@ -16,7 +16,7 @@ PicsewCC_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup -lm
 include $(THEOS_MAKE_PATH)/bundle.mk
 
 TWEAK_NAME = PCWPrefs
-PCWPrefs_FILES = PCWPrefs.m
+PCWPrefs_FILES = PCWPrefs.m PCWConfig.m
 PCWPrefs_CFLAGS = -fobjc-arc
 PCWPrefs_FRAMEWORKS = UIKit
 PCWPrefs_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup

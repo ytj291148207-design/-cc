@@ -4,28 +4,11 @@
 #import <mach-o/dyld.h>
 #import <string.h>
 #import <notify.h>
+#import "PCWConfig.h"
+#import "SSFrameRenderer.h"
 
-static NSString * const kPCWPrefsPath = @"/var/mobile/Library/Preferences/com.minis.scrollshotcc.plist";
 static NSString * const kPCWLegacyIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
 static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
-
-static NSMutableDictionary *PCWReadPrefs(void) {
-    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:kPCWPrefsPath];
-    return dict ? [dict mutableCopy] : [NSMutableDictionary dictionary];
-}
-
-static void PCWWritePrefs(NSMutableDictionary *dict) {
-    if (![dict writeToFile:kPCWPrefsPath atomically:YES]) {
-        NSLog(@"[PicsewCC] failed to write settings to %@", kPCWPrefsPath);
-    }
-}
-
-static float PCWReadIconSize(void) {
-    NSNumber *value = PCWReadPrefs()[@"iconSize"];
-    float size = [value isKindOfClass:[NSNumber class]] ? value.floatValue : 24.0f;
-    if (size < 8.0f || size > 48.0f) size = 24.0f;
-    return size;
-}
 
 static NSString *PCWCurrentDylibPath(void) {
     Dl_info info;
@@ -40,7 +23,6 @@ static NSString *PCWResolveModuleBundlePath(void) {
         NSString *path = [NSBundle bundleForClass:moduleClass].bundlePath;
         if (path.length) return path;
     }
-
     NSString *dylib = PCWCurrentDylibPath();
     NSRange jbrootRange = dylib ? [dylib rangeOfString:@".jbroot-"] : NSMakeRange(NSNotFound, 0);
     if (jbrootRange.location != NSNotFound) {
@@ -48,7 +30,6 @@ static NSString *PCWResolveModuleBundlePath(void) {
         NSString *candidate = [root stringByAppendingString:@"/Library/ControlCenter/Bundles/PicsewCC.bundle"];
         if ([[NSFileManager defaultManager] fileExistsAtPath:candidate]) return candidate;
     }
-
     NSArray<NSString *> *parents = @[ @"/var/containers/Bundle/Application", @"/private/var/containers/Bundle/Application" ];
     for (NSString *parent in parents) {
         NSArray<NSString *> *entries = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:parent error:nil];
@@ -59,7 +40,6 @@ static NSString *PCWResolveModuleBundlePath(void) {
             if ([[NSFileManager defaultManager] fileExistsAtPath:candidate]) return candidate;
         }
     }
-
     NSArray<NSString *> *fallbacks = @[
         @"/var/jb/Library/ControlCenter/Bundles/PicsewCC.bundle",
         @"/Library/ControlCenter/Bundles/PicsewCC.bundle"
@@ -85,6 +65,8 @@ static void PCWPostIconChanged(void) {
 @property(nonatomic, strong) UISlider *iconSizeSlider;
 @property(nonatomic, strong) UILabel *idleLabel;
 @property(nonatomic, strong) UISlider *idleSlider;
+@property(nonatomic, strong) NSArray<UIButton *> *templateButtons;
+@property(nonatomic) NSInteger selectedTemplate;
 @end
 
 @implementation PCWSettingsController
@@ -95,8 +77,30 @@ static void PCWPostIconChanged(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    // Returning from Filza after changing files refreshes the Control Center glyph.
+    [self reloadSettings];
     PCWPostIconChanged();
+}
+
+static UILabel *PCWMakeLabel(NSString *text, UIFont *font, UIColor *color) {
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = text;
+    label.font = font;
+    label.textColor = color;
+    return label;
+}
+
+static UIButton *PCWMakeButton(NSString *title) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    [button setTitle:title forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    button.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+    button.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    button.layer.cornerRadius = 10.0;
+    [button.heightAnchor constraintEqualToConstant:46.0].active = YES;
+    return button;
 }
 
 - (void)viewDidLoad {
@@ -104,108 +108,141 @@ static void PCWPostIconChanged(void) {
     self.title = @"滚动长截图CC";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
 
-    UILabel *titleLabel = [UILabel new];
-    titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    titleLabel.text = @"磁贴图标大小";
-    titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    UIScrollView *scrollView = [UIScrollView new];
+    scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    scrollView.alwaysBounceVertical = YES;
+    [self.view addSubview:scrollView];
 
-    self.iconSizeLabel = [UILabel new];
-    self.iconSizeLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.iconSizeLabel.textColor = UIColor.secondaryLabelColor;
-    self.iconSizeLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    UIStackView *stack = [UIStackView new];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.spacing = 10.0;
+    [scrollView addSubview:stack];
 
+    [NSLayoutConstraint activateConstraints:@[
+        [scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor constant:-20],
+        [stack.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor constant:24],
+        [stack.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor constant:-28],
+        [stack.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor constant:-40]
+    ]];
+
+    UILabel *toolbarTitle = PCWMakeLabel(@"滚动长截图CC", [UIFont preferredFontForTextStyle:UIFontTextStyleLargeTitle], UIColor.labelColor);
+    toolbarTitle.numberOfLines = 0;
+    [stack addArrangedSubview:toolbarTitle];
+
+    // 1. Icon size
+    [stack setCustomSpacing:18 afterView:toolbarTitle];
+    [stack addArrangedSubview:PCWMakeLabel(@"磁贴图标大小", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor)];
+    self.iconSizeLabel = PCWMakeLabel(@"当前：24 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
+    [stack addArrangedSubview:self.iconSizeLabel];
     self.iconSizeSlider = [UISlider new];
-    self.iconSizeSlider.translatesAutoresizingMaskIntoConstraints = NO;
     self.iconSizeSlider.minimumValue = 8.0f;
     self.iconSizeSlider.maximumValue = 48.0f;
     self.iconSizeSlider.continuous = YES;
     [self.iconSizeSlider addTarget:self action:@selector(iconSizeChanged:) forControlEvents:UIControlEventValueChanged];
+    [stack addArrangedSubview:self.iconSizeSlider];
 
-    UILabel *idleTitle = [UILabel new];
-    idleTitle.translatesAutoresizingMaskIntoConstraints = NO;
-    idleTitle.text = @"停止后自动保存（秒）";
-    idleTitle.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-    self.idleLabel = [UILabel new];
-    self.idleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.idleLabel.textColor = UIColor.secondaryLabelColor;
-    self.idleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    // 2. Idle stop timing
+    UILabel *idleTitle = PCWMakeLabel(@"停止滚动后自动保存", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
+    [stack setCustomSpacing:18 afterView:self.iconSizeSlider];
+    [stack addArrangedSubview:idleTitle];
+    self.idleLabel = PCWMakeLabel(@"页面停止滚动 2.3 秒后自动保存", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
+    [stack addArrangedSubview:self.idleLabel];
     self.idleSlider = [UISlider new];
-    self.idleSlider.translatesAutoresizingMaskIntoConstraints = NO;
     self.idleSlider.minimumValue = 1.0f;
     self.idleSlider.maximumValue = 5.0f;
     self.idleSlider.continuous = YES;
     [self.idleSlider addTarget:self action:@selector(idleChanged:) forControlEvents:UIControlEventValueChanged];
+    [stack addArrangedSubview:self.idleSlider];
+    UILabel *idleHint = PCWMakeLabel(@"页面内容停止移动满该时间后自动结束并唤醒震动。滑动这个滑块立即生效，不用 Respring。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    idleHint.numberOfLines = 0;
+    [stack addArrangedSubview:idleHint];
 
-    UIButton *iconButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    iconButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [iconButton setTitle:@"用 Filza 打开图标素材目录" forState:UIControlStateNormal];
-    iconButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    // 3. Frame templates
+    UILabel *frameTitle = PCWMakeLabel(@"长截图套壳模板", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
+    [stack setCustomSpacing:18 afterView:idleHint];
+    [stack addArrangedSubview:frameTitle];
+    UILabel *frameHint = PCWMakeLabel(@"长截图拼接完成后，自动套入所选模板再保存到相册。截图本身保持原始像素尺寸。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    frameHint.numberOfLines = 0;
+    [stack addArrangedSubview:frameHint];
+
+    NSMutableArray<UIButton *> *templateButtons = [NSMutableArray array];
+    for (NSInteger index = 0; index < SSFrameTemplateCount; index++) {
+        UIButton *button = PCWMakeButton(SSFrameTemplateName(index));
+        button.tag = index;
+        [button addTarget:self action:@selector(templateTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [stack addArrangedSubview:button];
+        [templateButtons addObject:button];
+    }
+    self.templateButtons = templateButtons;
+
+    // 4. Icon assets
+    UILabel *iconTitle = PCWMakeLabel(@"磁贴图标素材", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
+    [stack setCustomSpacing:18 afterView:templateButtons.lastObject];
+    [stack addArrangedSubview:iconTitle];
+    UIButton *iconButton = PCWMakeButton(@"用 Filza 打开图标素材目录");
     [iconButton addTarget:self action:@selector(openIconDirectory) forControlEvents:UIControlEventTouchUpInside];
-
-    UIButton *refreshButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    refreshButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [refreshButton setTitle:@"刷新磁贴图标" forState:UIControlStateNormal];
-    refreshButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    [stack addArrangedSubview:iconButton];
+    UIButton *refreshButton = PCWMakeButton(@"刷新磁贴图标");
     [refreshButton addTarget:self action:@selector(refreshIcon) forControlEvents:UIControlEventTouchUpInside];
-
-    UILabel *iconHint = [UILabel new];
-    iconHint.translatesAutoresizingMaskIntoConstraints = NO;
-    iconHint.text = @"把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页或点“刷新磁贴图标”即可生效。";
-    iconHint.textColor = UIColor.secondaryLabelColor;
-    iconHint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    [stack addArrangedSubview:refreshButton];
+    UILabel *iconHint = PCWMakeLabel(@"把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页或点“刷新磁贴图标”即可生效。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     iconHint.numberOfLines = 0;
+    [stack addArrangedSubview:iconHint];
 
-    [self.view addSubview:titleLabel];
-    [self.view addSubview:self.iconSizeLabel];
-    [self.view addSubview:self.iconSizeSlider];
-    [self.view addSubview:idleTitle];
-    [self.view addSubview:self.idleLabel];
-    [self.view addSubview:self.idleSlider];
-    [self.view addSubview:iconButton];
-    [self.view addSubview:refreshButton];
-    [self.view addSubview:iconHint];
-    [NSLayoutConstraint activateConstraints:@[
-        [titleLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:24],
-        [titleLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
-        [titleLabel.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:28],
-        [self.iconSizeLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [self.iconSizeLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:8],
-        [self.iconSizeSlider.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [self.iconSizeSlider.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        [self.iconSizeSlider.topAnchor constraintEqualToAnchor:self.iconSizeLabel.bottomAnchor constant:10],
-        [idleTitle.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [idleTitle.topAnchor constraintEqualToAnchor:self.iconSizeSlider.bottomAnchor constant:24],
-        [self.idleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [self.idleLabel.topAnchor constraintEqualToAnchor:idleTitle.bottomAnchor constant:8],
-        [self.idleSlider.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [self.idleSlider.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        [self.idleSlider.topAnchor constraintEqualToAnchor:self.idleLabel.bottomAnchor constant:10],
-        [iconButton.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [iconButton.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        [iconButton.topAnchor constraintEqualToAnchor:self.idleSlider.bottomAnchor constant:24],
-        [refreshButton.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [refreshButton.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        [refreshButton.topAnchor constraintEqualToAnchor:iconButton.bottomAnchor constant:6],
-        [iconHint.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [iconHint.trailingAnchor constraintEqualToAnchor:titleLabel.trailingAnchor],
-        [iconHint.topAnchor constraintEqualToAnchor:refreshButton.bottomAnchor constant:6]
-    ]];
+    // 5. Reset
+    UIButton *resetButton = PCWMakeButton(@"恢复默认设置");
+    [resetButton addTarget:self action:@selector(resetSettings) forControlEvents:UIControlEventTouchUpInside];
+    [stack setCustomSpacing:20 afterView:iconHint];
+    [stack addArrangedSubview:resetButton];
+    UILabel *footer = PCWMakeLabel(@"设置即时生效，无需 Respring。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    footer.textAlignment = NSTextAlignmentCenter;
+    [stack addArrangedSubview:footer];
 
-    float iconSize = PCWReadIconSize();
+    [self reloadSettings];
+}
+
+- (void)reloadSettings {
+    float iconSize = (float)PCWConfigDouble(@"iconSize", 24.0);
+    if (iconSize < 8.0f || iconSize > 48.0f) iconSize = 24.0f;
     self.iconSizeSlider.value = iconSize;
     [self updateIconSizeLabel:iconSize];
-    float idle = [PCWReadPrefs()[@"idleSeconds"] isKindOfClass:[NSNumber class]] ? [PCWReadPrefs()[@"idleSeconds"] floatValue] : 2.3f;
-    idle = MAX(1.0f, MIN(5.0f, idle));
-    self.idleSlider.value = idle;
-    [self updateIdleLabel:idle];
+
+    double idle = PCWConfigDouble(@"idleSeconds", 2.3);
+    if (idle < 1.0) idle = 1.0;
+    if (idle > 5.0) idle = 5.0;
+    self.idleSlider.value = (float)idle;
+    [self updateIdleLabel:(float)idle];
+
+    NSInteger template = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
+    if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
+    self.selectedTemplate = template;
+    [self updateTemplateButtons];
+}
+
+- (void)iconSizeChanged:(UISlider *)slider {
+    float size = roundf(slider.value);
+    slider.value = size;
+    PCWConfigSetObject(@"iconSize", @(size));
+    [self updateIconSizeLabel:size];
+    PCWPostIconChanged();
+}
+
+- (void)updateIconSizeLabel:(float)size {
+    self.iconSizeLabel.text = [NSString stringWithFormat:@"当前：%.0f pt", size];
 }
 
 - (void)idleChanged:(UISlider *)slider {
     float seconds = MAX(1.0f, MIN(5.0f, slider.value));
+    seconds = roundf(seconds * 10.0f) / 10.0f;
     slider.value = seconds;
-    NSMutableDictionary *dict = PCWReadPrefs();
-    dict[@"idleSeconds"] = @(seconds);
-    PCWWritePrefs(dict);
+    PCWConfigSetObject(@"idleSeconds", @(seconds));
     [self updateIdleLabel:seconds];
 }
 
@@ -213,18 +250,31 @@ static void PCWPostIconChanged(void) {
     self.idleLabel.text = [NSString stringWithFormat:@"页面停止滚动 %.1f 秒后自动保存", seconds];
 }
 
-- (void)iconSizeChanged:(UISlider *)slider {
-    float size = roundf(slider.value);
-    slider.value = size;
-    NSMutableDictionary *dict = PCWReadPrefs();
-    dict[@"iconSize"] = @(size);
-    PCWWritePrefs(dict);
-    [self updateIconSizeLabel:size];
-    PCWPostIconChanged();
+- (void)templateTapped:(UIButton *)sender {
+    NSInteger template = sender.tag;
+    if (template < 0 || template >= SSFrameTemplateCount) return;
+    self.selectedTemplate = template;
+    PCWConfigSetObject(@"frameTemplate", @(template));
+    [self updateTemplateButtons];
 }
 
-- (void)updateIconSizeLabel:(float)size {
-    self.iconSizeLabel.text = [NSString stringWithFormat:@"当前：%.0f pt", size];
+- (void)updateTemplateButtons {
+    for (UIButton *button in self.templateButtons) {
+        NSInteger index = button.tag;
+        BOOL selected = index == self.selectedTemplate;
+        NSString *title = [NSString stringWithFormat:@"%@ %@", selected ? @"●" : @"○", SSFrameTemplateName(index)];
+        [button setTitle:title forState:UIControlStateNormal];
+        [button setTitleColor:selected ? UIColor.systemBlueColor : UIColor.labelColor forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont preferredFontForTextStyle:selected ? UIFontTextStyleHeadline : UIFontTextStyleBody];
+    }
+}
+
+- (void)resetSettings {
+    PCWConfigSetObject(@"iconSize", @(24.0));
+    PCWConfigSetObject(@"idleSeconds", @(2.3));
+    PCWConfigSetObject(@"frameTemplate", @(SSFrameTemplateNone));
+    [self reloadSettings];
+    PCWPostIconChanged();
 }
 
 - (void)refreshIcon {

@@ -1,4 +1,4 @@
-# 滚动长截图 CC 2.0.0 — SpringBoard 全屏采集版
+# 滚动长截图 CC 2.4.0 — SpringBoard 全屏采集 + 套壳模板
 
 这个版本直接在 SpringBoard 的 CC 模块里采集整块屏幕，不再注入前台 App，也不要求先打开目标 App。
 
@@ -12,7 +12,7 @@
 ## 使用
 
 1. 在任意界面打开控制中心，点“滚动长截图CC”。点击立即震动并收起控制中心，约 0.55 秒后开始采集，不必再次点击模块。
-2. 在目标页面慢速滚动；首次滚动后画面静止达到设置秒数时自动停止，默认 1 秒，可在设置页调整为 1–5 秒。
+2. 在目标页面慢速滚动；首次滚动后画面静止达到设置秒数时自动停止，默认 2.3 秒，可在设置页调整为 1–5 秒；设置即时生效。
 3. 自动停止时震动一次，拼接并保存到照片图库；不需手动暂停。
 4. 最多采 12 帧，另有 30 秒总时长上限。
 
@@ -27,7 +27,9 @@
 
 - `PicsewCC.m`：沿用 2.2.0 的 CC 图标和点击/震动逻辑；SpringBoard 全屏采集、闲置自动停止、PNG 相册保存。
 - `SSScrollStitcher.mm/.h`：从用户给的 0.1.3 移植全像素分辨率 ZNCC 位移匹配与 seam 合成。
-- `PCWPrefs.m`：设置页含图标大小与停止等待时间（1–5 秒，默认 2.3 秒）。
+- `PCWPrefs.m`：设置页含停止等待时间、套壳模板选择、图标大小和素材目录。
+- `SSFrameRenderer.m/.h`：套壳模板渲染器：无套壳、iPhone 黑色钛金属、iPhone 银色、iPad 深空灰、极简卡片。
+- `PCWConfig.m/.h`：直接文件 + CFPreferences 双写设置，修复设置 1 秒仍等待 2.3 秒的问题。
 - `Resources/Info.plist`：CC bundle 元数据，含 `NSPhotoLibraryAddUsageDescription`。
 - `Makefile`：只构建 CC bundle 和 Preferences tweak。
 

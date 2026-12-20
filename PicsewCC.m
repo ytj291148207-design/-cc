@@ -8,6 +8,8 @@
 #import <string.h>
 #import <stdlib.h>
 #import "SSScrollStitcher.h"
+#import "SSFrameRenderer.h"
+#import "PCWConfig.h"
 
 // Private UIKit screen capture used by SpringBoard's own screenshot pipeline.
 extern UIImage *_UICreateScreenUIImage(void);
@@ -57,13 +59,12 @@ static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWFirstTick = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
 static NSTimeInterval gPCWIdleSeconds = 2.3;
+static NSInteger gPCWFrameTemplate = SSFrameTemplateNone;
 
 #pragma mark - Settings and glyph
 
 static CGFloat PCWConfiguredIconSize(void) {
-    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:kPCWSettingsPath];
-    NSNumber *value = [dict[@"iconSize"] isKindOfClass:[NSNumber class]] ? dict[@"iconSize"] : nil;
-    CGFloat size = value ? value.doubleValue : 24.0;
+    CGFloat size = PCWConfigDouble(@"iconSize", 24.0);
     if (size < 8.0 || size > 48.0) size = 24.0;
     return size;
 }
@@ -194,6 +195,9 @@ static void PCWFinishCapture(void) {
         NSError *err = nil;
         UIImage *image = nil;
         if (gPCWAccumulator && gPCWFrameCount >= 2) image = [gPCWAccumulator finish];
+        if (image && gPCWFrameTemplate != SSFrameTemplateNone) {
+            image = SSApplyFrameTemplate(image, gPCWFrameTemplate);
+        }
         gPCWAccumulator = nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != gPCWStartGeneration) return;
@@ -282,9 +286,9 @@ static void PCWStartCapture(void) {
     gPCWFrameCount = 0;
     gPCWFirstTick = CACurrentMediaTime();
     gPCWLastCaptureTime = 0;
-    NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:kPCWSettingsPath];
-    NSNumber *idle = [prefs[@"idleSeconds"] isKindOfClass:[NSNumber class]] ? prefs[@"idleSeconds"] : nil;
-    gPCWIdleSeconds = idle ? fmax(1.0, fmin(5.0, idle.doubleValue)) : 2.3;
+    gPCWIdleSeconds = fmax(1.0, fmin(5.0, PCWConfigDouble(@"idleSeconds", 2.3)));
+    gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
+    if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
     if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
     gPCWAccumulator = [SSScrollStitcher new];
     gPCWAccumulator.idleTimeout = gPCWIdleSeconds;
