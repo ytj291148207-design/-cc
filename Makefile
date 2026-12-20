@@ -17,7 +17,7 @@ include $(THEOS_MAKE_PATH)/bundle.mk
 
 TWEAK_NAME = PCWPrefs
 PCWPrefs_FILES = PCWPrefs.m PCWConfig.m
-PCWPrefs_CFLAGS = -fobjc-arc
+PCWPrefs_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 PCWPrefs_FRAMEWORKS = UIKit
 PCWPrefs_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
 PCWPrefs_INSTALL_PATH = /Library/MobileSubstrate/DynamicLibraries
