@@ -58,11 +58,12 @@ jobs:
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           rootless=$(ls -t build/*.deb | head -1)
           test -n "$rootless"
+          VERSION=$(dpkg-deb -f "$rootless" Version)
           mkdir -p dist
-          cp "$rootless" dist/ScrollshotCC-rootless.deb
-          ./roothide-repack.sh "$rootless" dist/ScrollshotCC-roothide.deb
-          dpkg-deb -f dist/ScrollshotCC-rootless.deb Package Version Architecture
-          dpkg-deb -f dist/ScrollshotCC-roothide.deb Package Version Architecture
+          cp "$rootless" "dist/ScrollshotCC-${VERSION}-rootless.deb"
+          ./roothide-repack.sh "$rootless" "dist/ScrollshotCC-${VERSION}-roothide.deb"
+          dpkg-deb -f "dist/ScrollshotCC-${VERSION}-rootless.deb" Package Version Architecture
+          dpkg-deb -f "dist/ScrollshotCC-${VERSION}-roothide.deb" Package Version Architecture
 
       - name: Upload deb artifacts
         uses: actions/upload-artifact@v4

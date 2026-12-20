@@ -9,8 +9,9 @@ make clean
 make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
 ROOTLESS=$(ls -t build/*.deb | head -1)
 test -n "$ROOTLESS"
-cp "$ROOTLESS" dist/ScrollshotCC-rootless.deb
-./roothide-repack.sh "$ROOTLESS" dist/ScrollshotCC-roothide.deb
+VERSION=$(dpkg-deb -f "$ROOTLESS" Version)
+cp "$ROOTLESS" "dist/ScrollshotCC-${VERSION}-rootless.deb"
+./roothide-repack.sh "$ROOTLESS" "dist/ScrollshotCC-${VERSION}-roothide.deb"
 printf 'Built packages:\n'
-dpkg-deb -f dist/ScrollshotCC-rootless.deb Package Version Architecture
-dpkg-deb -f dist/ScrollshotCC-roothide.deb Package Version Architecture
+dpkg-deb -f "dist/ScrollshotCC-${VERSION}-rootless.deb" Package Version Architecture
+dpkg-deb -f "dist/ScrollshotCC-${VERSION}-roothide.deb" Package Version Architecture
