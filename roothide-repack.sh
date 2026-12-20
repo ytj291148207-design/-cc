@@ -15,6 +15,12 @@ test -x "$bundle/PicsewCC"
 install_name_tool -id '@loader_path/.jbroot/Library/ControlCenter/Bundles/PicsewCC.bundle/PicsewCC' "$bundle/PicsewCC"
 if command -v ldid >/dev/null 2>&1; then ldid -S "$bundle/PicsewCC" || true; fi
 
+prefs_bundle="$root/Library/PreferenceBundles/ScrollshotCCPrefs.bundle"
+if [[ -x "$prefs_bundle/ScrollshotCCPrefs" ]]; then
+    install_name_tool -id '@loader_path/.jbroot/Library/PreferenceBundles/ScrollshotCCPrefs.bundle/ScrollshotCCPrefs' "$prefs_bundle/ScrollshotCCPrefs"
+    if command -v ldid >/dev/null 2>&1; then ldid -S "$prefs_bundle/ScrollshotCCPrefs" || true; fi
+fi
+
 if [[ -d "$root/Library/MobileSubstrate/DynamicLibraries" ]]; then
     for dylib in "$root/Library/MobileSubstrate/DynamicLibraries/"*.dylib; do
         [[ -f "$dylib" ]] || continue
