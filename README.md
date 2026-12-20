@@ -7,7 +7,7 @@
 - CC 模块运行在 SpringBoard，使用 `UICreateScreenUIImage()` 读取当前显示内容。
 - SpringBoard 拥有 `com.apple.QuartzCore.global-capture` 与 `com.apple.private.tcc.allow[kTCCServicePhotosAdd]`，因此可以全屏采集并直接写照片图库。
 - 采集期间跳过控制中心自身窗口，避免把 CC 叠层拼进长图。
-- 拼接仍由 `YJScrollShot` 完成：FAST-9、BRIEF-256、位移估计、固定 UI 掩膜、长图合成。
+- 拼接替换为用户提供的 `ScrollShotCC 0.1.3` 核心：垂直位移 ZNCC 两级搜索、均匀区域拒绝、约 50% 重叠 seam 复制、峰值回退保护；输出保留每帧原始像素尺寸，不再缩到 900px 宽。
 
 ## 使用
 
@@ -25,12 +25,11 @@
 
 ## 工程
 
-- `PicsewCC.m`：CC 磁贴、开始/停止、全屏帧采集、拼接、相册保存、震动。
-- `YJScrollShot.c/.h`：拼接算法核心。
-- `YJScrollShotKit.m/.h`：UIImage 与拼接器适配。
-- `PCWPrefs.m`：设置页（图标大小、素材目录）。
+- `PicsewCC.m`：沿用 2.2.0 的 CC 图标和点击/震动逻辑；SpringBoard 全屏采集、闲置自动停止、PNG 相册保存。
+- `SSScrollStitcher.mm/.h`：从用户给的 0.1.3 移植全像素分辨率 ZNCC 位移匹配与 seam 合成。
+- `PCWPrefs.m`：设置页含图标大小与停止等待时间（1–5 秒，默认 2.3 秒）。
 - `Resources/Info.plist`：CC bundle 元数据，含 `NSPhotoLibraryAddUsageDescription`。
-- `Makefile`：只构建 CC bundle 与 Preferences tweak；不再构建 App 注入 agent。
+- `Makefile`：只构建 CC bundle 和 Preferences tweak。
 
 ## 构建
 
@@ -39,12 +38,7 @@ export THEOS=/path/to/theos
 ./build.sh
 ```
 
-输出：
-
-```text
-dist/ScrollshotCC-rootless.deb
-dist/ScrollshotCC-roothide.deb
-```
+输出保留输入截图的完整像素尺寸（不再强制 900px 限宽），采用 PNG 写入照片图库以避免有损二次编码。为控制内存，拼接长图高度上限为 11,000 原始像素。
 
 ## 注意
 

@@ -7,7 +7,7 @@
 #import <notify.h>
 #import <string.h>
 #import <stdlib.h>
-#import "YJScrollShotKit.h"
+#import "SSScrollStitcher.h"
 
 // Private UIKit screen capture used by SpringBoard's own screenshot pipeline.
 extern UIImage *_UICreateScreenUIImage(void);
@@ -51,15 +51,12 @@ static NSUInteger gPCWStartGeneration = 0;
 static int gPCWIconToken = -1;
 static NSTimer *gPCWStartTimer = nil;
 static NSTimer *gPCWCaptureTimer = nil;
-static YJScrollShotAccumulator *gPCWAccumulator = nil;
+static SSScrollStitcher *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
 static CFTimeInterval gPCWFirstTick = 0;
-static CFTimeInterval gPCWLastChangeTime = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
-static BOOL gPCWHasScrolled = NO;
-static UIImage *gPCWLastCompareImage = nil;
-static int gPCWIdleSeconds = 1;
+static NSTimeInterval gPCWIdleSeconds = 2.3;
 
 #pragma mark - Settings and glyph
 
@@ -196,8 +193,7 @@ static void PCWFinishCapture(void) {
     dispatch_async(gPCWFrameQueue, ^{
         NSError *err = nil;
         UIImage *image = nil;
-        if (gPCWAccumulator && gPCWFrameCount >= 2) image = [gPCWAccumulator finishWithSteps:nil error:&err];
-        else if (gPCWAccumulator) [gPCWAccumulator cancel];
+        if (gPCWAccumulator && gPCWFrameCount >= 2) image = [gPCWAccumulator finish];
         gPCWAccumulator = nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != gPCWStartGeneration) return;
@@ -219,10 +215,17 @@ static void PCWSaveAndFinish(UIImage *image, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{ gPCWSaving=NO; PCWSetSelectedProgrammatically(NO); });
             return;
         }
+        NSData *png = UIImagePNGRepresentation(image);
+        if (!png) {
+            NSLog(@"[ScrollshotCC] PNG encoding failed");
+            dispatch_async(dispatch_get_main_queue(), ^{ gPCWSaving=NO; PCWSetSelectedProgrammatically(NO); });
+            return;
+        }
         [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-            [PHAssetChangeRequest creationRequestForAssetFromImage:image];
+            PHAssetCreationRequest *request=[PHAssetCreationRequest creationRequestForAsset];
+            [request addResourceWithType:PHAssetResourceTypePhoto data:png options:nil];
         } completionHandler:^(BOOL saved, NSError *saveError) {
-            NSLog(@"[ScrollshotCC] Photos saved=%d error=%@", saved, saveError);
+            NSLog(@"[ScrollshotCC] lossless PNG Photos saved=%d error=%@", saved, saveError);
             dispatch_async(dispatch_get_main_queue(), ^{ gPCWSaving=NO; PCWSetSelectedProgrammatically(NO); });
         }];
     }];
@@ -244,32 +247,6 @@ static BOOL PCWControlCenterVisible(void) {
     return NO;
 }
 
-static BOOL PCWGlyphDiffer(UIImage *a, UIImage *b) {
-    if (!a || !b) return NO;
-    CGImageRef ca = a.CGImage, cb = b.CGImage;
-    if (!ca || !cb) return NO;
-    size_t aw = CGImageGetWidth(ca), ah = CGImageGetHeight(ca);
-    size_t bw = CGImageGetWidth(cb), bh = CGImageGetHeight(cb);
-    if (aw != bw || ah != bh || aw == 0 || ah == 0) return NO;
-    const size_t w = 48, h = 96;
-    uint8_t pa[w*h], pb[w*h];
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
-    CGContextRef c1 = CGBitmapContextCreate(pa,w,h,8,w,cs,kCGImageAlphaNone);
-    CGContextRef c2 = CGBitmapContextCreate(pb,w,h,8,w,cs,kCGImageAlphaNone);
-    CGColorSpaceRelease(cs);
-    if (!c1 || !c2) { if (c1) CGContextRelease(c1); if (c2) CGContextRelease(c2); return NO; }
-    CGContextDrawImage(c1, CGRectMake(0,0,w,h), ca);
-    CGContextDrawImage(c2, CGRectMake(0,0,w,h), cb);
-    CGContextRelease(c1); CGContextRelease(c2);
-    size_t changed = 0;
-    for (size_t i = 0; i < w*h; i++) {
-        int d = (int)pa[i] - (int)pb[i];
-        if (d < 0) d = -d;
-        if (d > 2) changed++;
-    }
-    return changed > 40; // 0.9% of 4608 samples; ignores status-bar tick/clock noise
-}
-
 static void PCWTick(void) {
     if (!gPCWRecordingActive || !gPCWAccumulator) return;
     CFTimeInterval now = CACurrentMediaTime();
@@ -278,28 +255,23 @@ static void PCWTick(void) {
     if (PCWControlCenterVisible()) return;
     UIImage *image = _UICreateScreenUIImage();
     if (!image) {
-        NSLog(@"[ScrollshotCC] UICreateScreenUIImage returned nil");
+        NSLog(@"[ScrollshotCC] _UICreateScreenUIImage returned nil");
         if (gPCWFirstTick > 0 && now - gPCWFirstTick > 3.0) PCWFinishCapture();
         return;
     }
-    if (PCWGlyphDiffer(gPCWLastCompareImage, image)) {
-        gPCWLastChangeTime = now;
-        gPCWHasScrolled = YES;
-    }
-    gPCWLastCompareImage = image;
+    NSUInteger generation = gPCWStartGeneration;
     dispatch_async(gPCWFrameQueue, ^{
-        if (!gPCWAccumulator) return;
-        [gPCWAccumulator addImage:image];
+        if (!gPCWRecordingActive || generation != gPCWStartGeneration || !gPCWAccumulator) return;
+        BOOL accepted = [gPCWAccumulator appendImage:image];
         gPCWFrameCount = gPCWAccumulator.frameCount;
-        if (gPCWFrameCount >= 12) dispatch_async(dispatch_get_main_queue(), ^{ PCWFinishCapture(); });
+        if (gPCWAccumulator.shouldAutoStop && gPCWFrameCount >= 2) {
+            NSLog(@"[ScrollshotCC] source algorithm idle stop after %lu frames", (unsigned long)gPCWFrameCount);
+            dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration) PCWFinishCapture(); });
+            return;
+        }
+        if (gPCWFrameCount >= 12) dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration) PCWFinishCapture(); });
+        if (!accepted && gPCWFrameCount==0) NSLog(@"[ScrollshotCC] waiting for scroll overlap");
     });
-    // Auto stop 1s after the page stops moving, and only after scrolling began.
-    CFTimeInterval idle = now - gPCWLastChangeTime;
-    if (gPCWHasScrolled && gPCWFrameCount >= 2 && idle > gPCWIdleSeconds) {
-        NSLog(@"[ScrollshotCC] idle %.2fs; auto-finishing with %lu frames", idle, (unsigned long)gPCWFrameCount);
-        PCWFinishCapture();
-        return;
-    }
     if (now - gPCWFirstTick > 30.0) PCWFinishCapture();
 }
 
@@ -308,28 +280,20 @@ static void PCWStartCapture(void) {
     [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
     gPCWRecordingActive = YES;
     gPCWFrameCount = 0;
-    gPCWHasScrolled = NO;
-    gPCWLastCompareImage = nil;
     gPCWFirstTick = CACurrentMediaTime();
-    gPCWLastChangeTime = 0;
     gPCWLastCaptureTime = 0;
     NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:kPCWSettingsPath];
     NSNumber *idle = [prefs[@"idleSeconds"] isKindOfClass:[NSNumber class]] ? prefs[@"idleSeconds"] : nil;
-    gPCWIdleSeconds = idle ? MAX(1, MIN(10, idle.intValue)) : 1;
+    gPCWIdleSeconds = idle ? fmax(1.0, fmin(5.0, idle.doubleValue)) : 2.3;
     if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
-    YJScrollShotOptions *options = [YJScrollShotOptions defaultOptions];
-    options.workingHeight = 480;
-    options.maxOutputWidth = 900;
-    options.maxFrames = 12;
-    options.minStepRatio = 0.28;
-    options.cropFixedTop = YES;
-    gPCWAccumulator = [[YJScrollShotAccumulator alloc] initWithOptions:options];
+    gPCWAccumulator = [SSScrollStitcher new];
+    gPCWAccumulator.idleTimeout = gPCWIdleSeconds;
     [gPCWCaptureTimer invalidate];
     gPCWCaptureTimer = [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(__unused NSTimer *timer) {
         PCWTick();
     }];
     PCWSetSelectedProgrammatically(YES);
-    NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; auto stop after %ds idle", gPCWIdleSeconds);
+    NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started; auto stop after %.1fs idle", gPCWIdleSeconds);
 }
 
 #pragma mark - Module

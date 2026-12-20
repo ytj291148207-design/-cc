@@ -194,24 +194,23 @@ static void PCWPostIconChanged(void) {
     float iconSize = PCWReadIconSize();
     self.iconSizeSlider.value = iconSize;
     [self updateIconSizeLabel:iconSize];
-    float idle = [PCWReadPrefs()[@"idleSeconds"] isKindOfClass:[NSNumber class]] ? [PCWReadPrefs()[@"idleSeconds"] floatValue] : 1.0f;
+    float idle = [PCWReadPrefs()[@"idleSeconds"] isKindOfClass:[NSNumber class]] ? [PCWReadPrefs()[@"idleSeconds"] floatValue] : 2.3f;
     idle = MAX(1.0f, MIN(5.0f, idle));
     self.idleSlider.value = idle;
     [self updateIdleLabel:idle];
 }
 
 - (void)idleChanged:(UISlider *)slider {
-    float seconds = roundf(slider.value);
-    seconds = MAX(1.0f, MIN(5.0f, seconds));
+    float seconds = MAX(1.0f, MIN(5.0f, slider.value));
     slider.value = seconds;
     NSMutableDictionary *dict = PCWReadPrefs();
-    dict[@"idleSeconds"] = @((NSInteger)seconds);
+    dict[@"idleSeconds"] = @(seconds);
     PCWWritePrefs(dict);
     [self updateIdleLabel:seconds];
 }
 
 - (void)updateIdleLabel:(float)seconds {
-    self.idleLabel.text = [NSString stringWithFormat:@"页面停止滚动 %.0f 秒后自动保存", seconds];
+    self.idleLabel.text = [NSString stringWithFormat:@"页面停止滚动 %.1f 秒后自动保存", seconds];
 }
 
 - (void)iconSizeChanged:(UISlider *)slider {

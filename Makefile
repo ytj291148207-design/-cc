@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = PicsewCC
 PicsewCC_BUNDLE_EXTENSION = bundle
-PicsewCC_FILES = PicsewCC.m YJScrollShotKit.m YJScrollShot.c
+PicsewCC_FILES = PicsewCC.m SSScrollStitcher.mm
 PicsewCC_RESOURCE_DIRS = Resources
 PicsewCC_CFLAGS = -fobjc-arc -O2 -Wno-deprecated-declarations
 PicsewCC_FRAMEWORKS = UIKit CoreGraphics QuartzCore Photos AudioToolbox AVFoundation

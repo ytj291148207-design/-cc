@@ -1,0 +1,145 @@
+#import "SSScrollStitcher.h"
+#import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
+#import <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+using SSBytes=std::vector<uint8_t>;
+
+static CGContextRef SSContext(void *bytes,int w,int h) {
+    CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx=CGBitmapContextCreate(bytes,w,h,8,(size_t)w*4,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    return ctx;
+}
+
+static NSData *SSRGBAData(UIImage *image,int *w,int *h) {
+    CGImageRef cg=image.CGImage;
+    if(!cg)return nil;
+    int iw=(int)CGImageGetWidth(cg),ih=(int)CGImageGetHeight(cg);
+    if(iw<200||ih<iw||iw>6000||ih>7000)return nil;
+    NSMutableData *data=[NSMutableData dataWithLength:(size_t)iw*ih*4];
+    CGContextRef ctx=SSContext(data.mutableBytes,iw,ih);
+    if(!ctx)return nil;
+    CGContextDrawImage(ctx,CGRectMake(0,0,iw,ih),cg);
+    CGContextRelease(ctx);
+    *w=iw;*h=ih;
+    return data;
+}
+
+// Vertical translation search adapted from ScrollShotCC 0.1.3. Matching samples
+// the green plane; the returned offset is measured in original screenshot pixels.
+static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &quality) {
+    int best=0;quality=-2;
+    auto test=[&](int dy,int rowStep,int colStep) {
+        double sx=0,sy=0,sxx=0,syy=0,sxy=0,n=0;
+        int top=std::max(h*16/100,h*16/100-dy);
+        int end=std::min(top+h*32/100,h*89/100-dy);
+        for(int y=top;y<end;y+=rowStep) {
+            const uint8_t *pa=a+(size_t)(y+dy)*w*4;
+            const uint8_t *pb=b+(size_t)y*w*4;
+            for(int x=w/16;x<w*9/10;x+=colStep) {
+                double u=pa[(size_t)x*4+1],v=pb[(size_t)x*4+1];
+                sx+=u;sy+=v;sxx+=u*u;syy+=v*v;sxy+=u*v;n++;
+            }
+        }
+        if(n<16)return;
+        double va=sxx-sx*sx/n,vb=syy-sy*sy/n;
+        if(va<12*n||vb<12*n)return;
+        double score=(sxy-sx*sy/n)/sqrt(va*vb);
+        if(score>quality){quality=score;best=dy;}
+    };
+    int coarse=std::max(2,h/640);
+    for(int d=-h/14;d<h*60/100;d+=coarse)test(d,std::max(2,h/320),std::max(8,w/90));
+    int center=best;quality=-2;
+    int refine=std::max(1,h/1800);
+    for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(1,h/720),std::max(6,w/120));
+    return best;
+}
+
+@interface SSScrollStitcher ()
+@property(nonatomic,strong) NSMutableData *pageData;
+@property(nonatomic,strong) NSData *lastFrameData;
+@property(nonatomic) NSInteger width;
+@property(nonatomic) NSInteger height;
+@property(nonatomic) NSInteger distance;
+@property(nonatomic) NSInteger peak;
+@property(nonatomic) NSUInteger count;
+@property(nonatomic) NSInteger badPairs;
+@property(nonatomic) BOOL started;
+@property(nonatomic) BOOL finished;
+@property(nonatomic) BOOL hasMotion;
+@property(nonatomic) CFTimeInterval lastMotion;
+@property(nonatomic) CFTimeInterval startTime;
+@end
+
+static void SSProviderRelease(void *info,const void *data,size_t size) {
+    if(info) CFRelease((CFTypeRef)info);
+}
+
+@implementation SSScrollStitcher
+- (NSUInteger)frameCount{return self.count;}
+- (NSInteger)contentDistance{return self.distance;}
+
+- (BOOL)appendImage:(UIImage *)image {
+    if(self.finished||!image.CGImage)return NO;
+    int w=0,h=0; NSData *frame=SSRGBAData(image,&w,&h);
+    if(!frame)return NO;
+    if(!self.started) {
+        self.width=w;self.height=h;self.distance=0;self.peak=0;self.count=1;
+        self.pageData=[frame mutableCopy];self.lastFrameData=frame;
+        self.started=YES;self.startTime=CACurrentMediaTime();self.lastMotion=self.startTime;self.idleTimeout=2.3;
+        return YES;
+    }
+    if(w!=self.width||h!=self.height)return NO;
+    double quality=-2;
+    int delta=SSFindOffset((const uint8_t *)self.lastFrameData.bytes,(const uint8_t *)frame.bytes,w,h,quality);
+    if(quality<0.79||abs(delta)<std::max(2,h/1200)) {
+        self.badPairs++;
+        if(self.distance<4&&self.badPairs>=5) {
+            self.pageData=[frame mutableCopy];self.lastFrameData=frame;self.badPairs=0;self.count++;
+            return YES;
+        }
+        return NO;
+    }
+    self.badPairs=0;
+    NSInteger next=std::max((NSInteger)0,self.distance+delta);
+    const NSInteger maxHeight=11000; // 0.1.3 safety cap; keeps native 4K screenshot buffers bounded
+    if(next+h>maxHeight||self.peak-next>h/3)return NO;
+    CFTimeInterval now=CACurrentMediaTime();
+    if(next>self.peak+3||abs(delta)>6){self.lastMotion=now;self.hasMotion=YES;}
+    self.peak=std::max(self.peak,next);
+    NSInteger seam=(h+delta)/2-delta;
+    if(seam<0)seam=0;if(seam>h)seam=h;
+    if(next+seam>self.distance+h)return NO;
+    size_t needed=(size_t)(next+h)*w*4;
+    if(needed>(size_t)maxHeight*w*4)return NO;
+    if(self.pageData.length<needed)self.pageData.length=needed;
+    uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
+    const uint8_t *src=(const uint8_t *)frame.bytes;
+    memcpy(dst+(size_t)(next+seam)*w*4,src+(size_t)seam*w*4,(size_t)(h-seam)*w*4);
+    self.distance=next;self.lastFrameData=frame;self.count++;
+    return YES;
+}
+
+- (BOOL)shouldAutoStop {
+    if(!self.hasMotion)return NO;
+    NSTimeInterval idle = self.idleTimeout > 0 ? self.idleTimeout : 2.3;
+    return CACurrentMediaTime()-self.lastMotion>idle || CACurrentMediaTime()-self.startTime>20.0;
+}
+
+- (UIImage *)finish {
+    if(!self.started||self.pageData.length<(size_t)self.width*(self.height+self.distance)*4)return nil;
+    self.finished=YES;
+    CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
+    CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,self.pageData.length,SSProviderRelease);
+    CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+    CGImageRef cg=CGImageCreate(self.width,(size_t)(self.height+self.distance),8,32,(size_t)self.width*4,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);
+    CGColorSpaceRelease(cs);CGDataProviderRelease(provider);
+    if(!cg)return nil;
+    UIImage *result=[UIImage imageWithCGImage:cg scale:1 orientation:UIImageOrientationUp];
+    CGImageRelease(cg);return result;
+}
+@end
