@@ -12,6 +12,27 @@
 // Private UIKit screen capture used by SpringBoard's own screenshot pipeline.
 extern UIImage *UICreateScreenUIImage(void);
 
+// Add-only TCC text for the SpringBoard host process; SpringBoard also carries
+// the PhotosAdd private entitlement used by the native screenshot pipeline.
+@interface NSBundle (ScrollshotPhotoUsage)
+- (NSDictionary *)scrollshot_infoDictionary;
+- (id)scrollshot_objectForInfoDictionaryKey:(NSString *)key;
+@end
+@implementation NSBundle (ScrollshotPhotoUsage)
+- (NSDictionary *)scrollshot_infoDictionary {
+    NSDictionary *d=[self scrollshot_infoDictionary];
+    if(self!=NSBundle.mainBundle || d[@"NSPhotoLibraryAddUsageDescription"]) return d;
+    NSMutableDictionary *m=[d mutableCopy] ?: [NSMutableDictionary dictionary];
+    m[@"NSPhotoLibraryAddUsageDescription"]=@"保存滚动长截图到照片图库";
+    return m;
+}
+- (id)scrollshot_objectForInfoDictionaryKey:(NSString *)key {
+    id v=[self scrollshot_objectForInfoDictionaryKey:key];
+    if(self==NSBundle.mainBundle && [key isEqualToString:@"NSPhotoLibraryAddUsageDescription"] && !v) return @"保存滚动长截图到照片图库";
+    return v;
+}
+@end
+
 static NSString * const kPCWSettingsPath = @"/var/mobile/Library/Preferences/com.minis.scrollshotcc.plist";
 static NSString * const kPCWIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
 static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
@@ -160,6 +181,7 @@ static void PCWSaveAndFinish(UIImage *image, NSError *error);
 static void PCWFinishCapture(void) {
     if (!gPCWRecordingActive && !gPCWCaptureTimer && !gPCWAccumulator) return;
     gPCWSaving = YES;
+    PCWVibrate(); // 停止采集即时反馈；保存完成后再由保存回调震动确认
     [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
     [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
     gPCWRecordingActive = NO;
@@ -179,34 +201,39 @@ static void PCWFinishCapture(void) {
 }
 
 static void PCWSaveAndFinish(UIImage *image, NSError *error) {
-    gPCWSaving = NO;
     if (!image) {
         NSLog(@"[ScrollshotCC] stitch failed: %@", error);
-        PCWVibrate();
+        gPCWSaving = NO;
         PCWSetSelectedProgrammatically(NO);
         return;
     }
     [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
         if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
             NSLog(@"[ScrollshotCC] Photos Add Only status=%ld", (long)status);
-            dispatch_async(dispatch_get_main_queue(), ^{ PCWVibrate(); PCWSetSelectedProgrammatically(NO); });
+            dispatch_async(dispatch_get_main_queue(), ^{ gPCWSaving=NO; PCWSetSelectedProgrammatically(NO); });
             return;
         }
         [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
             [PHAssetChangeRequest creationRequestForAssetFromImage:image];
         } completionHandler:^(BOOL saved, NSError *saveError) {
             NSLog(@"[ScrollshotCC] Photos saved=%d error=%@", saved, saveError);
-            dispatch_async(dispatch_get_main_queue(), ^{ PCWVibrate(); PCWSetSelectedProgrammatically(NO); });
+            dispatch_async(dispatch_get_main_queue(), ^{ gPCWSaving=NO; PCWSetSelectedProgrammatically(NO); });
         }];
     }];
 }
 
 static BOOL PCWControlCenterVisible(void) {
+    static CFTimeInterval lastLog = 0;
     for (UIWindow *w in UIApplication.sharedApplication.windows) {
         if (w.hidden || w.alpha < 0.01) continue;
-        NSString *cls = NSStringFromClass([w class]);
-        if ([cls containsString:@"ControlCenter"] || [cls containsString:@"CCUI"]) return YES;
-        if (w.windowLevel > UIWindowLevelStatusBar + 1) return YES;
+        NSString *windowClass = NSStringFromClass([w class]);
+        NSString *controllerClass = w.rootViewController ? NSStringFromClass([w.rootViewController class]) : @"";
+        if ([windowClass containsString:@"ControlCenter"] || [windowClass containsString:@"CCUI"] ||
+            [controllerClass containsString:@"ControlCenter"] || [controllerClass containsString:@"CCUI"]) {
+            CFTimeInterval now = CACurrentMediaTime();
+            if (now - lastLog > 2.0) { NSLog(@"[ScrollshotCC] skipping frame while CC window is visible (%@/%@)",windowClass,controllerClass); lastLog=now; }
+            return YES;
+        }
     }
     return NO;
 }
@@ -220,9 +247,10 @@ static void PCWTick(void) {
         if (gPCWFirstTick > 0 && CACurrentMediaTime() - gPCWFirstTick > 3.0) PCWFinishCapture();
         return;
     }
-    NSUInteger generation = gPCWStartGeneration;
     dispatch_async(gPCWFrameQueue, ^{
-        if (!gPCWRecordingActive || generation != gPCWStartGeneration || !gPCWAccumulator) return;
+        // PCWFinishCapture appends its finalization block after this one on the
+        // same serial queue, so already-captured frames must drain before stitch.
+        if (!gPCWAccumulator) return;
         [gPCWAccumulator addImage:image];
         gPCWFrameCount = gPCWAccumulator.frameCount;
         if (gPCWFrameCount >= 12) dispatch_async(dispatch_get_main_queue(), ^{ PCWFinishCapture(); });
