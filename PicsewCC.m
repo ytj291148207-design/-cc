@@ -45,12 +45,15 @@ static const CGFloat kPCWTileCanvasSize = 56.0;
 
 static id gPCWModule = nil;
 static BOOL gPCWRecordingActive = NO;
+static BOOL gPCWStopPending = NO;
+static BOOL gPCWStopHapticPlayed = NO;
 static BOOL gPCWSuppressSelection = NO;
 static BOOL gPCWSaving = NO;
 static NSUInteger gPCWStartGeneration = 0;
 static int gPCWIconToken = -1;
 static NSTimer *gPCWStartTimer = nil;
 static NSTimer *gPCWCaptureTimer = nil;
+static NSTimer *gPCWStopTimer = nil;
 static YJScrollShotAccumulator *gPCWAccumulator = nil;
 static dispatch_queue_t gPCWFrameQueue;
 static NSUInteger gPCWFrameCount = 0;
@@ -176,12 +179,32 @@ static void PCWSetSelectedProgrammatically(BOOL selected) {
     gPCWSuppressSelection = NO;
 }
 
+static void PCWFinishCapture(void);
+
+static void PCWRequestStopCapture(void) {
+    if (!gPCWRecordingActive || gPCWSaving || gPCWStopPending) return;
+    gPCWStopPending = YES;
+    PCWVibrate(); // immediate stop feedback
+    gPCWStopHapticPlayed = YES;
+    [gPCWStopTimer invalidate];
+    gPCWStopTimer = [NSTimer scheduledTimerWithTimeInterval:0.9 repeats:NO block:^(__unused NSTimer *timer) {
+        if (!gPCWRecordingActive || !gPCWStopPending) return;
+        // CC animation is over; the capture timer can now stop before another
+        // screenshot pass sees the Control Center overlay.
+        PCWFinishCapture();
+    }];
+}
+
 static void PCWSaveAndFinish(UIImage *image, NSError *error);
 
 static void PCWFinishCapture(void) {
     if (!gPCWRecordingActive && !gPCWCaptureTimer && !gPCWAccumulator) return;
+    [gPCWStopTimer invalidate]; gPCWStopTimer = nil;
+    gPCWStopPending = NO;
     gPCWSaving = YES;
-    PCWVibrate(); // 停止采集即时反馈；保存完成后再由保存回调震动确认
+    gPCWStopPending = NO;
+    if (!gPCWStopHapticPlayed) PCWVibrate();
+    gPCWStopHapticPlayed = NO;
     [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
     [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
     gPCWRecordingActive = NO;
@@ -361,8 +384,8 @@ static void PCWStartCapture(void) {
     if (gPCWSaving) return;
     if (!selected) {
         if (gPCWRecordingActive) {
-            NSLog(@"[ScrollshotCC] stopping capture");
-            PCWFinishCapture();
+            NSLog(@"[ScrollshotCC] stopping capture; wait for CC dismiss");
+            PCWRequestStopCapture();
         }
         return;
     }
