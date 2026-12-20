@@ -60,6 +60,88 @@ static CFTimeInterval gPCWFirstTick = 0;
 static CFTimeInterval gPCWLastCaptureTime = 0;
 static NSTimeInterval gPCWIdleSeconds = 2.3;
 static NSInteger gPCWFrameTemplate = SSFrameTemplateNone;
+static BOOL gPCWCopyToPasteboard = NO;
+static UIWindow *gPCWHUDWindow = nil;
+static UILabel *gPCWHUDLabel = nil;
+static NSTimer *gPCWHUDTimer = nil;
+
+#pragma mark - HUD
+
+static UIWindow *PCWHUDWindow(void) {
+    if (gPCWHUDWindow) return gPCWHUDWindow;
+    UIWindowScene *scene = nil;
+    for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes.allObjects) {
+        if (![candidate isKindOfClass:[UIWindowScene class]]) continue;
+        if (scene == nil || candidate.activationState == UISceneActivationStateForegroundActive) {
+            scene = (UIWindowScene *)candidate;
+            if (scene.activationState == UISceneActivationStateForegroundActive) break;
+        }
+    }
+    UIWindow *window = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                             : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    window.frame = UIScreen.mainScreen.bounds;
+    window.windowLevel = UIWindowLevelAlert + 20.0;
+    window.backgroundColor = UIColor.clearColor;
+    window.userInteractionEnabled = NO;
+    window.hidden = YES;
+    UIViewController *root = [[UIViewController alloc] init];
+    root.view.backgroundColor = UIColor.clearColor;
+    window.rootViewController = root;
+
+    UIView *pill = [UIView new];
+    pill.translatesAutoresizingMaskIntoConstraints = NO;
+    pill.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.90];
+    pill.layer.cornerRadius = 24.0;
+    pill.layer.masksToBounds = YES;
+    [root.view addSubview:pill];
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.72;
+    label.numberOfLines = 1;
+    [pill addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+        [pill.centerXAnchor constraintEqualToAnchor:root.view.centerXAnchor],
+        [pill.centerYAnchor constraintEqualToAnchor:root.view.centerYAnchor],
+        [pill.widthAnchor constraintEqualToConstant:250.0],
+        [pill.heightAnchor constraintEqualToConstant:48.0],
+        [label.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:14.0],
+        [label.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-14.0],
+        [label.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor]
+    ]];
+    gPCWHUDLabel = label;
+    gPCWHUDWindow = window;
+    return window;
+}
+
+static void PCWHUDHide(void) {
+    if (gPCWHUDTimer) { [gPCWHUDTimer invalidate]; gPCWHUDTimer = nil; }
+    if (!gPCWHUDWindow) return;
+    gPCWHUDWindow.hidden = YES;
+    gPCWHUDWindow.alpha = 0.0;
+    gPCWHUDLabel.text = nil;
+}
+
+static void PCWHUDShow(NSString *text, NSTimeInterval duration) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ PCWHUDShow(text, duration); });
+        return;
+    }
+    UIWindow *window = PCWHUDWindow();
+    if (gPCWHUDTimer) { [gPCWHUDTimer invalidate]; gPCWHUDTimer = nil; }
+    gPCWHUDLabel.text = text;
+    window.hidden = NO;
+    window.alpha = 1.0;
+    [window layoutIfNeeded];
+    if (duration > 0.0) {
+        gPCWHUDTimer = [NSTimer scheduledTimerWithTimeInterval:duration repeats:NO block:^(__unused NSTimer *timer) {
+            PCWHUDHide();
+        }];
+    }
+}
 
 #pragma mark - Settings and glyph
 
@@ -185,7 +267,8 @@ static void PCWFinishCapture(void) {
     if (!gPCWRecordingActive && !gPCWCaptureTimer && !gPCWAccumulator) return;
     if (gPCWSaving) return;
     gPCWSaving = YES;
-    PCWVibrate(); // automatic stop feedback, no second tap required
+    PCWVibrate(); // second vibration: automatic stop feedback
+    PCWHUDShow(@"长截图运行已结束", 2.0);
     [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
     [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
     gPCWRecordingActive = NO;
@@ -230,6 +313,13 @@ static void PCWSaveAndFinish(UIImage *image, NSError *error) {
             [request addResourceWithType:PHAssetResourceTypePhoto data:png options:nil];
         } completionHandler:^(BOOL saved, NSError *saveError) {
             NSLog(@"[ScrollshotCC] lossless PNG Photos saved=%d error=%@", saved, saveError);
+            if (saved && gPCWCopyToPasteboard) {
+                UIImage *pasteboardImage = image;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIPasteboard.generalPasteboard.image = pasteboardImage;
+                    NSLog(@"[ScrollshotCC] copied to general pasteboard");
+                });
+            }
             dispatch_async(dispatch_get_main_queue(), ^{ gPCWSaving=NO; PCWSetSelectedProgrammatically(NO); });
         }];
     }];
@@ -289,6 +379,7 @@ static void PCWStartCapture(void) {
     gPCWIdleSeconds = fmax(1.0, fmin(5.0, PCWConfigDouble(@"idleSeconds", 2.3)));
     gPCWFrameTemplate = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (gPCWFrameTemplate < 0 || gPCWFrameTemplate >= SSFrameTemplateCount) gPCWFrameTemplate = SSFrameTemplateNone;
+    gPCWCopyToPasteboard = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
     if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
     gPCWAccumulator = [SSScrollStitcher new];
     gPCWAccumulator.idleTimeout = gPCWIdleSeconds;
@@ -385,14 +476,18 @@ static void PCWStartCapture(void) {
         return;
     }
 
-    if (gPCWRecordingActive) return;
+    if (gPCWRecordingActive || gPCWStartTimer) return;
 
-    // Immediate feedback: haptic + dismiss CC, then capture after CC animates out.
-    PCWVibrate();
+    // Tap: show the status popup, dismiss CC, wait 2s, hide popup, then vibrate/start.
+    PCWHUDShow(@"长截图正在运行", 0.0);
     dispatch_async(dispatch_get_main_queue(), ^{ [self dismissControlCenter]; });
     NSUInteger generation = ++gPCWStartGeneration;
-    gPCWStartTimer = [NSTimer scheduledTimerWithTimeInterval:0.55 repeats:NO block:^(__unused NSTimer *timer) {
-        if (generation == gPCWStartGeneration) PCWStartCapture();
+    gPCWStartTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:NO block:^(__unused NSTimer *timer) {
+        if (generation != gPCWStartGeneration) return;
+        gPCWStartTimer = nil;
+        PCWHUDHide();          // hide before vibrate/start so popup is never captured
+        PCWVibrate();          // first vibration: capture starts now
+        PCWStartCapture();
     }];
 }
 @end

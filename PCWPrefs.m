@@ -65,6 +65,7 @@ static void PCWPostIconChanged(void) {
 @property(nonatomic, strong) UISlider *iconSizeSlider;
 @property(nonatomic, strong) UILabel *idleLabel;
 @property(nonatomic, strong) UISlider *idleSlider;
+@property(nonatomic, strong) UISwitch *pasteboardSwitch;
 @property(nonatomic, strong) NSArray<UIButton *> *templateButtons;
 @property(nonatomic) NSInteger selectedTemplate;
 @end
@@ -164,9 +165,28 @@ static UIButton *PCWMakeButton(NSString *title) {
     idleHint.numberOfLines = 0;
     [stack addArrangedSubview:idleHint];
 
-    // 3. Frame templates
-    UILabel *frameTitle = PCWMakeLabel(@"长截图套壳模板", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
+    // 3. Keyboard pasteboard integration
+    UIStackView *pasteRow = [[UIStackView alloc] init];
+    pasteRow.axis = UILayoutConstraintAxisHorizontal;
+    pasteRow.alignment = UIStackViewAlignmentCenter;
+    pasteRow.spacing = 12.0;
+    UILabel *pasteLabel = PCWMakeLabel(@"进入键盘粘贴板", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
+    pasteLabel.numberOfLines = 0;
+    pasteLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.pasteboardSwitch = [UISwitch new];
+    self.pasteboardSwitch.onTintColor = UIColor.systemBlueColor;
+    [self.pasteboardSwitch addTarget:self action:@selector(pasteboardChanged:) forControlEvents:UIControlEventValueChanged];
+    [pasteRow addArrangedSubview:pasteLabel];
+    [pasteRow addArrangedSubview:self.pasteboardSwitch];
     [stack setCustomSpacing:18 afterView:idleHint];
+    [stack addArrangedSubview:pasteRow];
+    UILabel *pasteHint = PCWMakeLabel(@"开启后，长截图保存成功会同时复制到系统粘贴板，可在输入法/键盘的粘贴板中使用。默认开启。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    pasteHint.numberOfLines = 0;
+    [stack addArrangedSubview:pasteHint];
+
+    // 4. Frame templates
+    UILabel *frameTitle = PCWMakeLabel(@"长截图套壳模板", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
+    [stack setCustomSpacing:18 afterView:pasteHint];
     [stack addArrangedSubview:frameTitle];
     UILabel *frameHint = PCWMakeLabel(@"长截图拼接完成后，自动套入所选模板再保存到相册。截图本身保持原始像素尺寸。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     frameHint.numberOfLines = 0;
@@ -220,6 +240,8 @@ static UIButton *PCWMakeButton(NSString *title) {
     self.idleSlider.value = (float)idle;
     [self updateIdleLabel:(float)idle];
 
+    self.pasteboardSwitch.on = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
+
     NSInteger template = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
     self.selectedTemplate = template;
@@ -250,6 +272,10 @@ static UIButton *PCWMakeButton(NSString *title) {
     self.idleLabel.text = [NSString stringWithFormat:@"页面停止滚动 %.1f 秒后自动保存", seconds];
 }
 
+- (void)pasteboardChanged:(UISwitch *)sender {
+    PCWConfigSetObject(@"copyToPasteboard", @(sender.isOn));
+}
+
 - (void)templateTapped:(UIButton *)sender {
     NSInteger template = sender.tag;
     if (template < 0 || template >= SSFrameTemplateCount) return;
@@ -273,6 +299,7 @@ static UIButton *PCWMakeButton(NSString *title) {
     PCWConfigSetObject(@"iconSize", @(24.0));
     PCWConfigSetObject(@"idleSeconds", @(2.3));
     PCWConfigSetObject(@"frameTemplate", @(SSFrameTemplateNone));
+    PCWConfigSetObject(@"copyToPasteboard", @(YES));
     [self reloadSettings];
     PCWPostIconChanged();
 }
