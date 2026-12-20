@@ -1,10 +1,10 @@
-# 测试说明（2.4.0 · SpringBoard 全屏采集 + 套壳模板）
+# 测试说明（2.4.1 · SpringBoard 全屏采集 + 套壳模板）
 
 ## 安装
 
 1. 卸载旧版 ScrollshotCC。
 2. Respring。
-3. roothide 设备安装 `ScrollshotCC-2.4.0-roothide.deb`；rootless 安装 `ScrollshotCC-2.4.0-rootless.deb`。
+3. roothide 设备安装 `ScrollshotCC-2.4.1-roothide.deb`；rootless 安装 `ScrollshotCC-2.4.1-rootless.deb`。
 4. 再次 Respring。
 
 ## 设置页

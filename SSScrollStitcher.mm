@@ -90,7 +90,7 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     if(!self.started) {
         self.width=w;self.height=h;self.distance=0;self.peak=0;self.count=1;
         self.pageData=[frame mutableCopy];self.lastFrameData=frame;
-        self.started=YES;self.startTime=CACurrentMediaTime();self.lastMotion=self.startTime;self.idleTimeout=2.3;
+        self.started=YES;self.startTime=CACurrentMediaTime();self.lastMotion=self.startTime;
         return YES;
     }
     if(w!=self.width||h!=self.height)return NO;
