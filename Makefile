@@ -15,10 +15,10 @@ PicsewCC_INSTALL_PATH = /Library/ControlCenter/Bundles
 PicsewCC_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup -lm
 
 ScrollshotCCPrefs_BUNDLE_EXTENSION = bundle
-ScrollshotCCPrefs_FILES = PCWPrefs.m PCWConfig.m
+ScrollshotCCPrefs_FILES = PCWPrefs.m PCWConfig.m SSFrameRenderer.m
 ScrollshotCCPrefs_RESOURCE_DIRS = PrefsResources
 ScrollshotCCPrefs_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-ScrollshotCCPrefs_FRAMEWORKS = UIKit
+ScrollshotCCPrefs_FRAMEWORKS = UIKit CoreGraphics
 ScrollshotCCPrefs_INSTALL_PATH = /Library/PreferenceBundles
 ScrollshotCCPrefs_LDFLAGS = -Wl,-fixup_chains -Wl,-undefined,dynamic_lookup
 

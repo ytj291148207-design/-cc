@@ -90,13 +90,15 @@ static UIWindow *PCWHUDWindow(void) {
 
     UIView *pill = [UIView new];
     pill.translatesAutoresizingMaskIntoConstraints = NO;
-    pill.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.90];
+    pill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.96];
     pill.layer.cornerRadius = 24.0;
     pill.layer.masksToBounds = YES;
+    pill.layer.borderWidth = 1.0;
+    pill.layer.borderColor = [UIColor colorWithRed:0.10 green:0.68 blue:0.33 alpha:0.35].CGColor;
     [root.view addSubview:pill];
     UILabel *label = [UILabel new];
     label.translatesAutoresizingMaskIntoConstraints = NO;
-    label.textColor = UIColor.whiteColor;
+    label.textColor = [UIColor colorWithRed:0.03 green:0.63 blue:0.27 alpha:1.0];
     label.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold];
     label.textAlignment = NSTextAlignmentCenter;
     label.adjustsFontSizeToFitWidth = YES;
@@ -105,7 +107,7 @@ static UIWindow *PCWHUDWindow(void) {
     [pill addSubview:label];
     [NSLayoutConstraint activateConstraints:@[
         [pill.centerXAnchor constraintEqualToAnchor:root.view.centerXAnchor],
-        [pill.centerYAnchor constraintEqualToAnchor:root.view.centerYAnchor],
+        [pill.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:10.0],
         [pill.widthAnchor constraintEqualToConstant:250.0],
         [pill.heightAnchor constraintEqualToConstant:48.0],
         [label.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:14.0],

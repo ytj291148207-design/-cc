@@ -1,10 +1,10 @@
-# 测试说明（2.5.0 · 独立设置项 · 粘贴板 · 运行弹窗）
+# 测试说明（2.5.1 · 独立设置项 · 粘贴板 · 运行弹窗）
 
 ## 安装
 
 1. 卸载旧版 ScrollshotCC。
 2. Respring。
-3. roothide 设备安装 `ScrollshotCC-2.5.0-roothide.deb`；rootless 安装 `ScrollshotCC-2.5.0-rootless.deb`。
+3. roothide 设备安装 `ScrollshotCC-2.5.1-roothide.deb`；rootless 安装 `ScrollshotCC-2.5.1-rootless.deb`。
 4. 再次 Respring。
 
 ## 设置页
