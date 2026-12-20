@@ -10,7 +10,7 @@
 #import "YJScrollShotKit.h"
 
 // Private UIKit screen capture used by SpringBoard's own screenshot pipeline.
-extern UIImage *UICreateScreenUIImage(void);
+extern UIImage *_UICreateScreenUIImage(void);
 
 // Add-only TCC text for the SpringBoard host process; SpringBoard also carries
 // the PhotosAdd private entitlement used by the native screenshot pipeline.
@@ -264,7 +264,7 @@ static BOOL PCWControlCenterVisible(void) {
 static void PCWTick(void) {
     if (!gPCWRecordingActive || !gPCWAccumulator) return;
     if (PCWControlCenterVisible()) return;
-    UIImage *image = UICreateScreenUIImage();
+    UIImage *image = _UICreateScreenUIImage();
     if (!image) {
         NSLog(@"[ScrollshotCC] UICreateScreenUIImage returned nil");
         if (gPCWFirstTick > 0 && CACurrentMediaTime() - gPCWFirstTick > 3.0) PCWFinishCapture();

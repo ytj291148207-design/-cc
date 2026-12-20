@@ -9,7 +9,7 @@
 	<key>CFBundleExecutable</key>
 	<string>PicsewCC</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.minis.scrollshotcc.module</string>
+	<string>com.minis.picsewcc.module</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh-Hans</string>
 	<key>CFBundleInfoDictionaryVersion</key>
