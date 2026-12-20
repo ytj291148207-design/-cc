@@ -1,34 +1,38 @@
-# 滚动长截图 CC 2.0.0（实验构建）
+# 滚动长截图 CC 2.0.0 — SpringBoard 全屏采集版
 
-本工程把逆向得到的 YJScrollShot 拼接核心并入越狱插件。控制中心磁贴不启动 Picsew，也不调用 Picsew 广播扩展。
+这个版本直接在 SpringBoard 的 CC 模块里采集整块屏幕，不再注入前台 App，也不要求先打开目标 App。
 
-## 当前架构
+## 为什么能抓“任意画面”
 
-- **CC bundle 在 SpringBoard**：管理磁贴状态，点击后发 Darwin start/stop 通知。
-- **PCWCaptureAgent 注入 UIKit App**：仅当前前台 App 进程响应；调用公开 ReplayKit `RPScreenRecorder.startCaptureWithHandler:` 获取系统屏幕视频帧。
-- **算法核心**：累计帧经 FAST-9 / BRIEF-256 / Hamming 匹配 / ZNCC 偏移搜索 / 固定 UI 掩膜拼接。
-- **相册保存**：在采集 App 进程用 PhotoKit Add Only 写入。
-- **不带 Picsew App、Picsew extension 或 helper App。**
+- CC 模块运行在 SpringBoard，使用 `UICreateScreenUIImage()` 读取当前显示内容。
+- SpringBoard 拥有 `com.apple.QuartzCore.global-capture` 与 `com.apple.private.tcc.allow[kTCCServicePhotosAdd]`，因此可以全屏采集并直接写照片图库。
+- 采集期间跳过控制中心自身窗口，避免把 CC 叠层拼进长图。
+- 拼接仍由 `YJScrollShot` 完成：FAST-9、BRIEF-256、位移估计、固定 UI 掩膜、长图合成。
 
-因此“删掉 Picsew App 后使用”是设计目标；实际采集由插件注入的前台 UIKit App 执行，SpringBoard 本身不采集。
+## 使用
 
-## 使用流程
+1. 在任意界面打开控制中心，点“滚动长截图CC”。
+2. 模块收起后开始全屏采集，并震动一次。
+3. 在目标页面慢速滚动。
+4. 再点磁贴结束。
+5. 拼接并保存完成后震动一次，磁贴关闭。
+6. 到照片图库查看长图。
 
-1. 先打开要做长截图的 App，并让页面处于可滚动位置。
-2. 打开控制中心，点“滚动长截图 CC”。磁贴收起后，ReplayKit 可能显示系统授权提示，确认开始。
-3. 回到目标页面，缓慢向下滚动；保持画面有足够重叠（建议每屏滚动不超过约 70%）。
-4. 再点 CC 磁贴停止；或者到达帧上限后自动停止。
-5. 首次保存时，系统可能请求“仅添加照片”权限；授权后拼接结果写入照片图库。
+不再需要：
 
-## 工程文件
+- 先打开某个 App；
+- 安装 Picsew；
+- 注入 App 进程；
+- ReplayKit 录屏扩展。
 
-- `PCWCaptureAgent.m`：前台 App 内采集、关键帧、拼接和 Photos 写入。
-- `YJScrollShot.c/.h`：纯 C 算法核心。
-- `YJScrollShotKit.m/.h`：UIImage、CMSampleBuffer/ReplayKit pixel buffer 与拼接器适配。
-- `PicsewCC.m`：稳定的 stock `CCUIToggleModule` 磁贴，保留原透明 P 图标和可调尺寸设置。
-- `PCWCaptureAgent.plist`：`Classes = UIApplication`，注入 UIKit App。
-- `PCWPrefs.plist`：设置页只注入 Preferences。
-- `Makefile`：theos 构建 CC bundle 与两个 tweak dylib。
+## 工程
+
+- `PicsewCC.m`：CC 磁贴、开始/停止、全屏帧采集、拼接、相册保存、震动。
+- `YJScrollShot.c/.h`：拼接算法核心。
+- `YJScrollShotKit.m/.h`：UIImage 与拼接器适配。
+- `PCWPrefs.m`：设置页（图标大小、素材目录）。
+- `Resources/Info.plist`：CC bundle 元数据，含 `NSPhotoLibraryAddUsageDescription`。
+- `Makefile`：只构建 CC bundle 与 Preferences tweak；不再构建 App 注入 agent。
 
 ## 构建
 
@@ -37,13 +41,15 @@ export THEOS=/path/to/theos
 ./build.sh
 ```
 
-输出 `dist/ScrollshotCC-rootless.deb` 与 `dist/ScrollshotCC-roothide.deb`。iOS 16.5 SDK、arm64+arm64e；roothide 打包脚本会重定位 dylib install name。
+输出：
 
-源文件在当前环境已通过 `clang -target arm64-apple-ios15.0 -fsyntax-only` 检查。ReplayKit 授权、Photos TCC Add Only 权限、真实设备上的跨进程通知与 roothide 加载仍需 iOS 16.3.1 目标机验证。
+```text
+dist/ScrollshotCC-rootless.deb
+dist/ScrollshotCC-roothide.deb
+```
 
-## 重要实现边界
+## 注意
 
-- `RPScreenRecorder.startCaptureWithHandler:` 从前台 UIKit App 进程调用；系统掌控屏幕采集权限与提示。CC 磁贴触发后需要回到目标 App 滚动。
-- Photos Add Only 使用宿主 App 的 TCC 身份。工程运行时提供 usage-description 字符串 shim，但 TCC 是否采纳运行时 Info.plist 改写，要以设备实测为准。
-- 如目标系统对 Photos TCC 校验静态 bundle Info.plist，存图回调会报授权错误；届时应改用经过实机验证的 SpringBoard/ScreenshotServices 写入路径，或提供一个无界面宿主 target。那仍不需要 Picsew，但会成为包内的 host target。
-- 本次只完成源码重构、接口编译检查和构建配置；尚未在 iPhone 上运行验证，暂不把它标作可直接安装的最终 deb。
+- `UICreateScreenUIImage()` 是 UIKit 私有符号；SpringBoard 进程可用。目标系统 iOS 16.3.1 仍需实测。
+- 安全窗口（DRM/银行类）可能返回空白，这是系统保护行为。
+- 若目标页面滚动速度过快，保持 20% 以上帧间重叠，算法才能稳定拼接。

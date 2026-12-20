@@ -5,7 +5,7 @@
 #import <string.h>
 #import <notify.h>
 
-static NSString * const kPCWPrefsPath = @"/var/mobile/Library/Preferences/com.minis.picsewcc.plist";
+static NSString * const kPCWPrefsPath = @"/var/mobile/Library/Preferences/com.minis.scrollshotcc.plist";
 static NSString * const kPCWLegacyIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
 static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
 
@@ -99,7 +99,7 @@ static void PCWPostIconChanged(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Picsew-cc模块";
+    self.title = @"滚动长截图CC";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
 
     UILabel *titleLabel = [UILabel new];

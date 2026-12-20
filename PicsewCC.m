@@ -1,24 +1,20 @@
 #import <UIKit/UIKit.h>
 #import <ControlCenterUIKit/CCUIToggleModule.h>
+#import <Photos/Photos.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <notify.h>
-#import <AudioToolbox/AudioToolbox.h>
 #import <string.h>
 #import <stdlib.h>
+#import "YJScrollShotKit.h"
 
-static const char kPCWCaptureStart[]="com.minis.picsewcc.capture.start";
-static const char kPCWCaptureStop[]="com.minis.picsewcc.capture.stop";
-static const char kPCWCaptureStarted[]="com.minis.picsewcc.capture.started";
-static const char kPCWCaptureFinished[]="com.minis.picsewcc.capture.finished";
-static const char kPCWCaptureFailed[]="com.minis.picsewcc.capture.failed";
-static NSString * const kPCWSettingsPath = @"/var/mobile/Library/Preferences/com.minis.picsewcc.plist";
+// Private UIKit screen capture used by SpringBoard's own screenshot pipeline.
+extern UIImage *UICreateScreenUIImage(void);
+
+static NSString * const kPCWSettingsPath = @"/var/mobile/Library/Preferences/com.minis.scrollshotcc.plist";
 static NSString * const kPCWIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
 static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
-
-// Stock CC toggle glyph image view is anchored at the tile origin. Use a
-// tile-sized transparent canvas and center the logo inside it, so the P stays
-// visually centered at every icon size.
 static const CGFloat kPCWTileCanvasSize = 56.0;
 
 @interface CCUIContentModuleContext : NSObject
@@ -28,12 +24,16 @@ static const CGFloat kPCWTileCanvasSize = 56.0;
 
 static id gPCWModule = nil;
 static BOOL gPCWRecordingActive = NO;
-static BOOL gPCWStartPending = NO;
 static BOOL gPCWSuppressSelection = NO;
+static BOOL gPCWSaving = NO;
 static NSUInteger gPCWStartGeneration = 0;
 static int gPCWIconToken = -1;
-static NSTimer *gPCWStartTimeout=nil, *gPCWStopTimeout=nil;
-static int gPCWStartedToken=-1, gPCWFinishedToken=-1, gPCWFailedToken=-1;
+static NSTimer *gPCWStartTimer = nil;
+static NSTimer *gPCWCaptureTimer = nil;
+static YJScrollShotAccumulator *gPCWAccumulator = nil;
+static dispatch_queue_t gPCWFrameQueue;
+static NSUInteger gPCWFrameCount = 0;
+static CFTimeInterval gPCWFirstTick = 0;
 
 #pragma mark - Settings and glyph
 
@@ -140,53 +140,118 @@ static UIImage *PCWLoadGlyph(void) {
     return PCWCreateGlyphCanvas(PCWCropTransparentGlyph(image));
 }
 
-#pragma mark - Standalone foreground capture agent control
+#pragma mark - SpringBoard full-screen capture
+
+static void PCWPost(const char *name) { notify_post(name); }
 
 static void PCWVibrate(void) {
-    AudioServicesPlaySystemSound(4095); // SystemSoundID kSystemSoundID_Vibrate
+    AudioServicesPlaySystemSound(4095);
 }
 
 static void PCWSetSelectedProgrammatically(BOOL selected) {
     if (!gPCWModule) return;
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ PCWSetSelectedProgrammatically(selected); }); return; }
-    gPCWSuppressSelection=YES;
-    if (!selected && [gPCWModule respondsToSelector:@selector(forceInactive)]) ((void (*)(id,SEL))objc_msgSend)(gPCWModule,@selector(forceInactive));
-    else ((void (*)(id,SEL,BOOL))objc_msgSend)(gPCWModule,@selector(setSelected:),selected);
-    gPCWSuppressSelection=NO;
+    gPCWSuppressSelection = YES;
+    if (!selected && [gPCWModule respondsToSelector:@selector(forceInactive)]) ((void (*)(id,SEL))objc_msgSend)(gPCWModule, @selector(forceInactive));
+    else ((void (*)(id,SEL,BOOL))objc_msgSend)(gPCWModule, @selector(setSelected:), selected);
+    gPCWSuppressSelection = NO;
 }
 
-static void PCWFinishRecording(void) {
-    if (!gPCWRecordingActive && !gPCWStartPending) return;
-    gPCWRecordingActive=NO; gPCWStartPending=NO; gPCWStartGeneration++;
-    PCWVibrate();
-    [gPCWStartTimeout invalidate]; gPCWStartTimeout=nil;
-    [gPCWStopTimeout invalidate]; gPCWStopTimeout=nil;
-    PCWSetSelectedProgrammatically(NO);
-}
+static void PCWSaveAndFinish(UIImage *image, NSError *error);
 
-static void PCWRequestCaptureStart(void) {
-    if (gPCWRecordingActive || gPCWStartPending) return;
-    gPCWStartPending=YES;
-    NSUInteger generation=++gPCWStartGeneration;
-    dispatch_async(dispatch_get_main_queue(), ^{ ((void (*)(id,SEL))objc_msgSend)(gPCWModule,@selector(dismissControlCenter)); });
-    gPCWStartTimeout=[NSTimer scheduledTimerWithTimeInterval:8.0 repeats:NO block:^(__unused NSTimer *t){
-        if(gPCWStartPending && generation==gPCWStartGeneration) PCWFinishRecording();
-    }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.75*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        if(gPCWStartPending && generation==gPCWStartGeneration) notify_post(kPCWCaptureStart);
+static void PCWFinishCapture(void) {
+    if (!gPCWRecordingActive && !gPCWCaptureTimer && !gPCWAccumulator) return;
+    gPCWSaving = YES;
+    [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
+    [gPCWCaptureTimer invalidate]; gPCWCaptureTimer = nil;
+    gPCWRecordingActive = NO;
+    NSUInteger generation = ++gPCWStartGeneration;
+    if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(gPCWFrameQueue, ^{
+        NSError *err = nil;
+        UIImage *image = nil;
+        if (gPCWAccumulator && gPCWFrameCount >= 2) image = [gPCWAccumulator finishWithSteps:nil error:&err];
+        else if (gPCWAccumulator) [gPCWAccumulator cancel];
+        gPCWAccumulator = nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != gPCWStartGeneration) return;
+            PCWSaveAndFinish(image, err);
+        });
     });
 }
 
-static void PCWRequestCaptureStop(void) {
-    if(gPCWStartPending && !gPCWRecordingActive){
-        notify_post(kPCWCaptureStop);
-        PCWFinishRecording();
+static void PCWSaveAndFinish(UIImage *image, NSError *error) {
+    gPCWSaving = NO;
+    if (!image) {
+        NSLog(@"[ScrollshotCC] stitch failed: %@", error);
+        PCWVibrate();
+        PCWSetSelectedProgrammatically(NO);
         return;
     }
-    if(!gPCWRecordingActive) return;
-    [gPCWStopTimeout invalidate];
-    gPCWStopTimeout=[NSTimer scheduledTimerWithTimeInterval:45.0 repeats:NO block:^(__unused NSTimer *t){ PCWFinishRecording(); }];
-    notify_post(kPCWCaptureStop);
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
+        if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
+            NSLog(@"[ScrollshotCC] Photos Add Only status=%ld", (long)status);
+            dispatch_async(dispatch_get_main_queue(), ^{ PCWVibrate(); PCWSetSelectedProgrammatically(NO); });
+            return;
+        }
+        [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+            [PHAssetChangeRequest creationRequestForAssetFromImage:image];
+        } completionHandler:^(BOOL saved, NSError *saveError) {
+            NSLog(@"[ScrollshotCC] Photos saved=%d error=%@", saved, saveError);
+            dispatch_async(dispatch_get_main_queue(), ^{ PCWVibrate(); PCWSetSelectedProgrammatically(NO); });
+        }];
+    }];
+}
+
+static BOOL PCWControlCenterVisible(void) {
+    for (UIWindow *w in UIApplication.sharedApplication.windows) {
+        if (w.hidden || w.alpha < 0.01) continue;
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls containsString:@"ControlCenter"] || [cls containsString:@"CCUI"]) return YES;
+        if (w.windowLevel > UIWindowLevelStatusBar + 1) return YES;
+    }
+    return NO;
+}
+
+static void PCWTick(void) {
+    if (!gPCWRecordingActive || !gPCWAccumulator) return;
+    if (PCWControlCenterVisible()) return;
+    UIImage *image = UICreateScreenUIImage();
+    if (!image) {
+        NSLog(@"[ScrollshotCC] UICreateScreenUIImage returned nil");
+        if (gPCWFirstTick > 0 && CACurrentMediaTime() - gPCWFirstTick > 3.0) PCWFinishCapture();
+        return;
+    }
+    NSUInteger generation = gPCWStartGeneration;
+    dispatch_async(gPCWFrameQueue, ^{
+        if (!gPCWRecordingActive || generation != gPCWStartGeneration || !gPCWAccumulator) return;
+        [gPCWAccumulator addImage:image];
+        gPCWFrameCount = gPCWAccumulator.frameCount;
+        if (gPCWFrameCount >= 12) dispatch_async(dispatch_get_main_queue(), ^{ PCWFinishCapture(); });
+    });
+}
+
+static void PCWStartCapture(void) {
+    if (gPCWRecordingActive || gPCWSaving) return;
+    [gPCWStartTimer invalidate]; gPCWStartTimer = nil;
+    gPCWRecordingActive = YES;
+    gPCWFrameCount = 0;
+    gPCWFirstTick = CACurrentMediaTime();
+    if (!gPCWFrameQueue) gPCWFrameQueue = dispatch_queue_create("com.minis.scrollshot.capture", DISPATCH_QUEUE_SERIAL);
+    YJScrollShotOptions *options = [YJScrollShotOptions defaultOptions];
+    options.workingHeight = 480;
+    options.maxOutputWidth = 900;
+    options.maxFrames = 12;
+    options.minStepRatio = 0.28;
+    options.cropFixedTop = YES;
+    gPCWAccumulator = [[YJScrollShotAccumulator alloc] initWithOptions:options];
+    [gPCWCaptureTimer invalidate];
+    gPCWCaptureTimer = [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(__unused NSTimer *timer) {
+        PCWTick();
+    }];
+    PCWVibrate();
+    PCWSetSelectedProgrammatically(YES);
+    NSLog(@"[ScrollshotCC] SpringBoard full-screen capture started");
 }
 
 #pragma mark - Module
@@ -205,20 +270,12 @@ static void PCWRequestCaptureStop(void) {
     self = [super init];
     if (self) {
         gPCWModule = self;
-        notify_register_dispatch(kPCWCaptureStarted,&gPCWStartedToken,dispatch_get_main_queue(),^(__unused int t){
-            if(!gPCWStartPending) return;
-            [gPCWStartTimeout invalidate]; gPCWStartTimeout=nil;
-            gPCWStartPending=NO; gPCWRecordingActive=YES; PCWVibrate(); PCWSetSelectedProgrammatically(YES);
-        });
-        notify_register_dispatch(kPCWCaptureFinished,&gPCWFinishedToken,dispatch_get_main_queue(),^(__unused int t){ PCWFinishRecording(); });
-        notify_register_dispatch(kPCWCaptureFailed,&gPCWFailedToken,dispatch_get_main_queue(),^(__unused int t){ PCWFinishRecording(); });
         notify_register_dispatch(kPCWIconChangedNotification, &gPCWIconToken, dispatch_get_main_queue(), ^(__unused int token) {
             if (!gPCWModule) return;
             if ([gPCWModule respondsToSelector:@selector(reconfigureView)]) {
                 ((void (*)(id, SEL))objc_msgSend)(gPCWModule, @selector(reconfigureView));
             }
             [gPCWModule refreshState];
-            NSLog(@"[PicsewCC] tile glyph refreshed");
         });
     }
     return self;
@@ -275,30 +332,21 @@ static void PCWRequestCaptureStop(void) {
     [super refreshState];
     if (gPCWSuppressSelection) return;
 
+    if (gPCWSaving) return;
     if (!selected) {
         if (gPCWRecordingActive) {
-            NSLog(@"[PicsewCC] second tap: stopping broadcast");
-            PCWRequestCaptureStop();
-            return;
-        }
-        if (gPCWStartPending) {
-            gPCWStartPending = NO;
-            gPCWStartGeneration++;
-            NSLog(@"[PicsewCC] delayed start cancelled");
+            NSLog(@"[ScrollshotCC] stopping capture");
+            PCWFinishCapture();
         }
         return;
     }
 
-    if (gPCWRecordingActive || gPCWStartPending) return;
+    if (gPCWRecordingActive) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{ [self dismissControlCenter]; });
-
-    gPCWStartPending = YES;
     NSUInteger generation = ++gPCWStartGeneration;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!gPCWStartPending || generation != gPCWStartGeneration) return;
-        gPCWStartPending = NO;
-        PCWRequestCaptureStart();
-    });
+    gPCWStartTimer = [NSTimer scheduledTimerWithTimeInterval:0.65 repeats:NO block:^(__unused NSTimer *timer) {
+        if (generation == gPCWStartGeneration) PCWStartCapture();
+    }];
 }
 @end
