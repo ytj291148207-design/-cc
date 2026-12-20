@@ -4,6 +4,7 @@
 #import <mach-o/dyld.h>
 #import <string.h>
 #import <notify.h>
+#import <QuartzCore/QuartzCore.h>
 #import "PCWConfig.h"
 #import "SSFrameRenderer.h"
 
@@ -122,15 +123,14 @@ static UIColor *PCWContrastColor(UIColor *color) {
 @property(nonatomic, strong) NSLayoutConstraint *hudPreviewHeight;
 @property(nonatomic, strong) UISlider *hudWidthSlider;
 @property(nonatomic, strong) UISlider *hudHeightSlider;
-@property(nonatomic, strong) UISlider *hudXSlider;
 @property(nonatomic, strong) UISlider *hudYSlider;
 @property(nonatomic, strong) UILabel *hudWidthLabel;
 @property(nonatomic, strong) UILabel *hudHeightLabel;
-@property(nonatomic, strong) UILabel *hudXLabel;
 @property(nonatomic, strong) UILabel *hudYLabel;
 @property(nonatomic, strong) UIButton *hudTextColorButton;
 @property(nonatomic, strong) UIButton *hudBackgroundColorButton;
 @property(nonatomic) NSInteger colorPickerTarget;
+@property(nonatomic, strong) CAGradientLayer *backgroundGradient;
 @end
 
 @implementation PCWSettingsController
@@ -161,10 +161,72 @@ static UIButton *PCWMakeButton(NSString *title) {
     button.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     button.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
-    button.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    button.backgroundColor = UIColor.tertiarySystemFillColor;
     button.layer.cornerRadius = 10.0;
     [button.heightAnchor constraintEqualToConstant:46.0].active = YES;
     return button;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.backgroundGradient.frame = self.view.bounds;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (@available(iOS 13.0, *)) {
+        if (![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) return;
+    }
+    [self updateGradientBackground];
+}
+
+- (void)updateGradientBackground {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (dark) {
+        self.backgroundGradient.colors = @[
+            (id)[UIColor colorWithRed:0.045 green:0.055 blue:0.09 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.095 green:0.115 blue:0.18 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.055 green:0.075 blue:0.125 alpha:1].CGColor
+        ];
+    } else {
+        self.backgroundGradient.colors = @[
+            (id)[UIColor colorWithRed:0.94 green:0.96 blue:1.0 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.87 green:0.92 blue:0.99 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.96 green:0.92 blue:0.99 alpha:1].CGColor
+        ];
+    }
+}
+
+- (UIStackView *)addCardToStack:(UIStackView *)stack {
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 18.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.borderWidth = 0.5;
+    card.layer.borderColor = UIColor.separatorColor.CGColor;
+    UIStackView *inner = [UIStackView new];
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    inner.axis = UILayoutConstraintAxisVertical;
+    inner.alignment = UIStackViewAlignmentFill;
+    inner.spacing = 10.0;
+    [card addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+        [inner.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [inner.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [inner.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],
+        [inner.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14]
+    ]];
+    [stack addArrangedSubview:card];
+    return inner;
+}
+
+- (UIView *)cardSeparator {
+    UIView *line = [UIView new];
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    line.backgroundColor = UIColor.separatorColor;
+    [line.heightAnchor constraintEqualToConstant:0.5].active = YES;
+    return line;
 }
 
 - (void)viewDidLoad {
@@ -172,16 +234,24 @@ static UIButton *PCWMakeButton(NSString *title) {
     self.title = @"滚动长截图CC";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
 
+    self.backgroundGradient = [CAGradientLayer layer];
+    self.backgroundGradient.startPoint = CGPointMake(0, 0);
+    self.backgroundGradient.endPoint = CGPointMake(1, 1);
+    self.backgroundGradient.locations = @[@0.0, @0.52, @1.0];
+    [self.view.layer insertSublayer:self.backgroundGradient atIndex:0];
+    [self updateGradientBackground];
+
     UIScrollView *scrollView = [UIScrollView new];
     scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     scrollView.alwaysBounceVertical = YES;
+    scrollView.backgroundColor = UIColor.clearColor;
     [self.view addSubview:scrollView];
 
     UIStackView *stack = [UIStackView new];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     stack.axis = UILayoutConstraintAxisVertical;
     stack.alignment = UIStackViewAlignmentFill;
-    stack.spacing = 10.0;
+    stack.spacing = 16.0;
     [scrollView addSubview:stack];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -189,13 +259,15 @@ static UIButton *PCWMakeButton(NSString *title) {
         [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [stack.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor constant:-20],
-        [stack.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor constant:24],
+        [stack.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor constant:-16],
+        [stack.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor constant:20],
         [stack.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor constant:-28],
-        [stack.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor constant:-40]
+        [stack.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor constant:-32]
     ]];
 
+    // Header card: icon, title, author and version.
+    UIStackView *headerCard = [self addCardToStack:stack];
     NSBundle *prefsBundle = [NSBundle bundleForClass:[PCWSettingsController class]];
     UIImage *headerImage = nil;
     NSString *headerPath = [prefsBundle pathForResource:@"HeaderIcon" ofType:@"png"];
@@ -204,7 +276,6 @@ static UIButton *PCWMakeButton(NSString *title) {
     if (!headerImage) headerImage = [UIImage imageNamed:@"ScrollshotCC.png" inBundle:prefsBundle compatibleWithTraitCollection:nil];
     if (!headerImage) headerImage = [UIImage systemImageNamed:@"photo.on.rectangle.angled"];
     NSString *version = prefsBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"2.6.0";
-
     UIStackView *header = [[UIStackView alloc] init];
     header.axis = UILayoutConstraintAxisVertical;
     header.alignment = UIStackViewAlignmentCenter;
@@ -214,9 +285,9 @@ static UIButton *PCWMakeButton(NSString *title) {
     iconView.contentMode = UIViewContentModeScaleAspectFit;
     iconView.layer.cornerRadius = 17.0;
     iconView.layer.masksToBounds = YES;
-    [iconView.widthAnchor constraintEqualToConstant:76.0].active = YES;
-    [iconView.heightAnchor constraintEqualToConstant:76.0].active = YES;
-    UILabel *headerTitle = PCWMakeLabel(@"滚动长截图CC", [UIFont systemFontOfSize:24.0 weight:UIFontWeightBold], UIColor.labelColor);
+    [iconView.widthAnchor constraintEqualToConstant:74.0].active = YES;
+    [iconView.heightAnchor constraintEqualToConstant:74.0].active = YES;
+    UILabel *headerTitle = PCWMakeLabel(@"滚动长截图CC", [UIFont systemFontOfSize:23.0 weight:UIFontWeightBold], UIColor.labelColor);
     headerTitle.textAlignment = NSTextAlignmentCenter;
     UILabel *headerMeta = PCWMakeLabel([NSString stringWithFormat:@"作者：Ntonia    版本：%@", version],
         [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
@@ -225,71 +296,55 @@ static UIButton *PCWMakeButton(NSString *title) {
     [header setCustomSpacing:6.0 afterView:iconView];
     [header addArrangedSubview:headerTitle];
     [header addArrangedSubview:headerMeta];
-    [stack addArrangedSubview:header];
+    [headerCard addArrangedSubview:header];
 
-    // 1. Icon size
-    [stack setCustomSpacing:20 afterView:header];
-    [stack addArrangedSubview:PCWMakeLabel(@"磁贴图标大小", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor)];
-    self.iconSizeLabel = PCWMakeLabel(@"当前：24 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    [stack addArrangedSubview:self.iconSizeLabel];
-    self.iconSizeSlider = [UISlider new];
-    self.iconSizeSlider.minimumValue = 8.0f;
-    self.iconSizeSlider.maximumValue = 48.0f;
-    self.iconSizeSlider.continuous = YES;
-    [self.iconSizeSlider addTarget:self action:@selector(iconSizeChanged:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.iconSizeSlider];
-
-    // 2. Idle stop timing
-    UILabel *idleTitle = PCWMakeLabel(@"停止滚动后自动保存", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
-    [stack setCustomSpacing:18 afterView:self.iconSizeSlider];
-    [stack addArrangedSubview:idleTitle];
+    // Card: capture behavior.
+    UIStackView *captureCard = [self addCardToStack:stack];
+    [captureCard addArrangedSubview:PCWMakeLabel(@"长截图", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor)];
+    [captureCard addArrangedSubview:PCWMakeLabel(@"停止滚动后自动保存", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor)];
     self.idleLabel = PCWMakeLabel(@"页面停止滚动 2.3 秒后自动保存", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    [stack addArrangedSubview:self.idleLabel];
+    [captureCard addArrangedSubview:self.idleLabel];
     self.idleSlider = [UISlider new];
     self.idleSlider.minimumValue = 1.0f;
     self.idleSlider.maximumValue = 5.0f;
     self.idleSlider.continuous = YES;
     [self.idleSlider addTarget:self action:@selector(idleChanged:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.idleSlider];
-    UILabel *idleHint = PCWMakeLabel(@"页面内容停止移动满该时间后自动结束并唤醒震动。滑动这个滑块立即生效，不用 Respring。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    [captureCard addArrangedSubview:self.idleSlider];
+    UILabel *idleHint = PCWMakeLabel(@"停止移动满该时间后自动结束并震动。即时生效，无需 Respring。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     idleHint.numberOfLines = 0;
-    [stack addArrangedSubview:idleHint];
+    [captureCard addArrangedSubview:idleHint];
+    [captureCard addArrangedSubview:[self cardSeparator]];
 
-    // 3. Keyboard pasteboard integration
     UIStackView *pasteRow = [[UIStackView alloc] init];
     pasteRow.axis = UILayoutConstraintAxisHorizontal;
     pasteRow.alignment = UIStackViewAlignmentCenter;
     pasteRow.spacing = 12.0;
     UILabel *pasteLabel = PCWMakeLabel(@"进入键盘粘贴板", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
     pasteLabel.numberOfLines = 0;
-    pasteLabel.translatesAutoresizingMaskIntoConstraints = NO;
     self.pasteboardSwitch = [UISwitch new];
     self.pasteboardSwitch.onTintColor = UIColor.systemBlueColor;
     [self.pasteboardSwitch addTarget:self action:@selector(pasteboardChanged:) forControlEvents:UIControlEventValueChanged];
     [pasteRow addArrangedSubview:pasteLabel];
     [pasteRow addArrangedSubview:self.pasteboardSwitch];
-    [stack setCustomSpacing:18 afterView:idleHint];
-    [stack addArrangedSubview:pasteRow];
-    UILabel *pasteHint = PCWMakeLabel(@"开启后，长截图保存成功会同时复制到系统粘贴板，可在输入法/键盘的粘贴板中使用。默认开启。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    [captureCard addArrangedSubview:pasteRow];
+    UILabel *pasteHint = PCWMakeLabel(@"开启后，保存成功的长截图会同时复制到系统粘贴板，可在键盘/输入法粘贴板中使用。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     pasteHint.numberOfLines = 0;
-    [stack addArrangedSubview:pasteHint];
+    [captureCard addArrangedSubview:pasteHint];
 
-    // 4. HUD popup customization
-    UILabel *hudTitle = PCWMakeLabel(@"运行弹窗", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
-    [stack setCustomSpacing:20 afterView:pasteHint];
-    [stack addArrangedSubview:hudTitle];
-
+    // Card: HUD popup customization.
+    UIStackView *hudCard = [self addCardToStack:stack];
+    [hudCard addArrangedSubview:PCWMakeLabel(@"运行弹窗", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor)];
     UIView *previewWrap = [UIView new];
     previewWrap.translatesAutoresizingMaskIntoConstraints = NO;
-    previewWrap.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    previewWrap.backgroundColor = UIColor.tertiarySystemGroupedBackgroundColor;
     previewWrap.layer.cornerRadius = 12.0;
-    [previewWrap.heightAnchor constraintEqualToConstant:76.0].active = YES;
+    [previewWrap.heightAnchor constraintEqualToConstant:72.0].active = YES;
     self.hudPreviewPill = [UIView new];
     self.hudPreviewPill.translatesAutoresizingMaskIntoConstraints = NO;
     self.hudPreviewPill.layer.masksToBounds = YES;
     self.hudPreviewPill.layer.borderWidth = 1.0;
     [previewWrap addSubview:self.hudPreviewPill];
-    self.hudPreviewLabel = PCWMakeLabel(@"长截图正在运行", [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold], UIColor.systemGreenColor);
+    self.hudPreviewLabel = PCWMakeLabel(@"长截图正在运行", [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold], UIColor.systemGreenColor);
     self.hudPreviewLabel.textAlignment = NSTextAlignmentCenter;
     self.hudPreviewLabel.adjustsFontSizeToFitWidth = YES;
     self.hudPreviewLabel.minimumScaleFactor = 0.7;
@@ -305,43 +360,34 @@ static UIButton *PCWMakeButton(NSString *title) {
         [self.hudPreviewLabel.trailingAnchor constraintEqualToAnchor:self.hudPreviewPill.trailingAnchor constant:-10],
         [self.hudPreviewLabel.centerYAnchor constraintEqualToAnchor:self.hudPreviewPill.centerYAnchor]
     ]];
-    [stack addArrangedSubview:previewWrap];
+    [hudCard addArrangedSubview:previewWrap];
 
     self.hudWidthLabel = PCWMakeLabel(@"弹窗宽度：190 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    [stack addArrangedSubview:self.hudWidthLabel];
+    [hudCard addArrangedSubview:self.hudWidthLabel];
     self.hudWidthSlider = [UISlider new];
     self.hudWidthSlider.minimumValue = 140.0f;
     self.hudWidthSlider.maximumValue = 340.0f;
     self.hudWidthSlider.continuous = YES;
     [self.hudWidthSlider addTarget:self action:@selector(hudWidthChanged:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.hudWidthSlider];
+    [hudCard addArrangedSubview:self.hudWidthSlider];
 
     self.hudHeightLabel = PCWMakeLabel(@"弹窗高度：38 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    [stack addArrangedSubview:self.hudHeightLabel];
+    [hudCard addArrangedSubview:self.hudHeightLabel];
     self.hudHeightSlider = [UISlider new];
     self.hudHeightSlider.minimumValue = 28.0f;
     self.hudHeightSlider.maximumValue = 72.0f;
     self.hudHeightSlider.continuous = YES;
     [self.hudHeightSlider addTarget:self action:@selector(hudHeightChanged:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.hudHeightSlider];
-
-    self.hudXLabel = PCWMakeLabel(@"水平位置：居中", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    [stack addArrangedSubview:self.hudXLabel];
-    self.hudXSlider = [UISlider new];
-    self.hudXSlider.minimumValue = -140.0f;
-    self.hudXSlider.maximumValue = 140.0f;
-    self.hudXSlider.continuous = YES;
-    [self.hudXSlider addTarget:self action:@selector(hudXChanged:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.hudXSlider];
+    [hudCard addArrangedSubview:self.hudHeightSlider];
 
     self.hudYLabel = PCWMakeLabel(@"垂直位置（灵动岛下方）：10 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
-    [stack addArrangedSubview:self.hudYLabel];
+    [hudCard addArrangedSubview:self.hudYLabel];
     self.hudYSlider = [UISlider new];
     self.hudYSlider.minimumValue = 0.0f;
     self.hudYSlider.maximumValue = 220.0f;
     self.hudYSlider.continuous = YES;
     [self.hudYSlider addTarget:self action:@selector(hudYChanged:) forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:self.hudYSlider];
+    [hudCard addArrangedSubview:self.hudYSlider];
 
     self.hudTextColorButton = PCWMakeButton(@"文字颜色");
     self.hudTextColorButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
@@ -355,47 +401,73 @@ static UIButton *PCWMakeButton(NSString *title) {
     hudColorRow.distribution = UIStackViewDistributionFillEqually;
     [hudColorRow addArrangedSubview:self.hudTextColorButton];
     [hudColorRow addArrangedSubview:self.hudBackgroundColorButton];
-    [stack addArrangedSubview:hudColorRow];
-    UILabel *hudHint = PCWMakeLabel(@"弹窗默认显示在刘海/灵动岛下方；拖动滑块调整大小与位置。点击颜色按钮使用系统颜色选择器，支持透明度。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    [hudCard addArrangedSubview:hudColorRow];
+    UILabel *hudHint = PCWMakeLabel(@"弹窗水平固定居中，位置只在垂直方向调节（相对刘海/灵动岛下方）。颜色按钮使用系统颜色选择器，支持透明度。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     hudHint.numberOfLines = 0;
-    [stack addArrangedSubview:hudHint];
+    [hudCard addArrangedSubview:hudHint];
 
-    // 5. Frame templates
-    UILabel *frameTitle = PCWMakeLabel(@"长截图套壳模板", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
-    [stack setCustomSpacing:20 afterView:hudHint];
-    [stack addArrangedSubview:frameTitle];
-    UILabel *frameHint = PCWMakeLabel(@"长截图拼接完成后，自动套入所选模板再保存到相册。截图本身保持原始像素尺寸。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    // Card: frame templates.
+    UIStackView *frameCard = [self addCardToStack:stack];
+    [frameCard addArrangedSubview:PCWMakeLabel(@"长截图套壳模板", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor)];
+    UILabel *frameHint = PCWMakeLabel(@"拼接完成后自动套入所选模板；截图保持原始像素。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     frameHint.numberOfLines = 0;
-    [stack addArrangedSubview:frameHint];
-
+    [frameCard addArrangedSubview:frameHint];
     NSMutableArray<UIButton *> *templateButtons = [NSMutableArray array];
-    for (NSInteger index = 0; index < SSFrameTemplateCount; index++) {
-        UIButton *button = PCWMakeButton(SSFrameTemplateName(index));
-        button.tag = index;
-        [button addTarget:self action:@selector(templateTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [stack addArrangedSubview:button];
-        [templateButtons addObject:button];
+    NSInteger rowCount = (SSFrameTemplateCount + 1) / 2;
+    for (NSInteger row = 0; row < rowCount; row++) {
+        UIStackView *rowStack = [[UIStackView alloc] init];
+        rowStack.axis = UILayoutConstraintAxisHorizontal;
+        rowStack.spacing = 8.0;
+        rowStack.distribution = UIStackViewDistributionFillEqually;
+        for (NSInteger col = 0; col < 2; col++) {
+            NSInteger index = row * 2 + col;
+            if (index >= SSFrameTemplateCount) {
+                UIView *pad = [UIView new];
+                [rowStack addArrangedSubview:pad];
+                continue;
+            }
+            UIButton *button = PCWMakeButton(SSFrameTemplateName(index));
+            button.tag = index;
+            button.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+            button.titleLabel.adjustsFontSizeToFitWidth = YES;
+            button.titleLabel.minimumScaleFactor = 0.75;
+            button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+            button.contentEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 6);
+            [button addTarget:self action:@selector(templateTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [rowStack addArrangedSubview:button];
+            [templateButtons addObject:button];
+        }
+        [frameCard addArrangedSubview:rowStack];
     }
     self.templateButtons = templateButtons;
 
-    // 4. Icon assets
-    UILabel *iconTitle = PCWMakeLabel(@"磁贴图标素材", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor);
-    [stack setCustomSpacing:18 afterView:templateButtons.lastObject];
-    [stack addArrangedSubview:iconTitle];
+    // Card: icon settings.
+    UIStackView *iconCard = [self addCardToStack:stack];
+    [iconCard addArrangedSubview:PCWMakeLabel(@"磁贴图标素材", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor)];
+    [iconCard addArrangedSubview:PCWMakeLabel(@"磁贴图标大小", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor)];
+    self.iconSizeLabel = PCWMakeLabel(@"当前：24 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
+    [iconCard addArrangedSubview:self.iconSizeLabel];
+    self.iconSizeSlider = [UISlider new];
+    self.iconSizeSlider.minimumValue = 8.0f;
+    self.iconSizeSlider.maximumValue = 48.0f;
+    self.iconSizeSlider.continuous = YES;
+    [self.iconSizeSlider addTarget:self action:@selector(iconSizeChanged:) forControlEvents:UIControlEventValueChanged];
+    [iconCard addArrangedSubview:self.iconSizeSlider];
     UIButton *iconButton = PCWMakeButton(@"用 Filza 打开图标素材目录");
+    iconButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
     [iconButton addTarget:self action:@selector(openIconDirectory) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:iconButton];
+    [iconCard addArrangedSubview:iconButton];
     UIButton *refreshButton = PCWMakeButton(@"刷新磁贴图标");
+    refreshButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
     [refreshButton addTarget:self action:@selector(refreshIcon) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:refreshButton];
+    [iconCard addArrangedSubview:refreshButton];
     UILabel *iconHint = PCWMakeLabel(@"把透明的 Icon@3x.png（144×144）或 Icon@2x.png（96×96）放进该目录，返回设置页或点“刷新磁贴图标”即可生效。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     iconHint.numberOfLines = 0;
-    [stack addArrangedSubview:iconHint];
+    [iconCard addArrangedSubview:iconHint];
 
-    // 5. Reset
     UIButton *resetButton = PCWMakeButton(@"恢复默认设置");
+    resetButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
     [resetButton addTarget:self action:@selector(resetSettings) forControlEvents:UIControlEventTouchUpInside];
-    [stack setCustomSpacing:20 afterView:iconHint];
     [stack addArrangedSubview:resetButton];
     UILabel *footer = PCWMakeLabel(@"设置即时生效，无需 Respring。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
     footer.textAlignment = NSTextAlignmentCenter;
@@ -420,11 +492,9 @@ static UIButton *PCWMakeButton(NSString *title) {
 
     CGFloat hudWidth = fmax(140.0, fmin(340.0, PCWConfigDouble(@"hudWidth", 190.0)));
     CGFloat hudHeight = fmax(28.0, fmin(72.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat hudX = fmax(-140.0, fmin(140.0, PCWConfigDouble(@"hudHorizontalOffset", 0.0)));
     CGFloat hudY = fmax(0.0, fmin(220.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     self.hudWidthSlider.value = (float)hudWidth;
     self.hudHeightSlider.value = (float)hudHeight;
-    self.hudXSlider.value = (float)hudX;
     self.hudYSlider.value = (float)hudY;
     [self updateHUDAppearance];
 
@@ -448,13 +518,6 @@ static UIButton *PCWMakeButton(NSString *title) {
     [self updateHUDAppearance];
 }
 
-- (void)hudXChanged:(UISlider *)slider {
-    float value = roundf(slider.value);
-    slider.value = value;
-    PCWConfigSetObject(@"hudHorizontalOffset", @(value));
-    [self updateHUDAppearance];
-}
-
 - (void)hudYChanged:(UISlider *)slider {
     float value = roundf(slider.value);
     slider.value = value;
@@ -465,7 +528,6 @@ static UIButton *PCWMakeButton(NSString *title) {
 - (void)updateHUDAppearance {
     CGFloat width = fmax(140.0, fmin(340.0, PCWConfigDouble(@"hudWidth", 190.0)));
     CGFloat height = fmax(28.0, fmin(72.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat dx = fmax(-140.0, fmin(140.0, PCWConfigDouble(@"hudHorizontalOffset", 0.0)));
     CGFloat top = fmax(0.0, fmin(220.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     self.hudPreviewWidth.constant = width;
     self.hudPreviewHeight.constant = height;
@@ -480,8 +542,6 @@ static UIButton *PCWMakeButton(NSString *title) {
     self.hudPreviewLabel.font = [UIFont systemFontOfSize:fmax(11.0, fmin(16.0, height * 0.36)) weight:UIFontWeightSemibold];
     self.hudWidthLabel.text = [NSString stringWithFormat:@"弹窗宽度：%.0f pt", width];
     self.hudHeightLabel.text = [NSString stringWithFormat:@"弹窗高度：%.0f pt", height];
-    if (fabs(dx) < 0.5) self.hudXLabel.text = @"水平位置：居中";
-    else self.hudXLabel.text = [NSString stringWithFormat:@"水平位置：%@%.0f pt", dx > 0 ? @"右移 " : @"左移 ", fabs(dx)];
     self.hudYLabel.text = [NSString stringWithFormat:@"垂直位置（灵动岛下方）：%.0f pt", top];
     [self.hudTextColorButton setTitle:@"● 文字颜色" forState:UIControlStateNormal];
     [self.hudTextColorButton setTitleColor:textColor forState:UIControlStateNormal];
@@ -579,7 +639,6 @@ static UIButton *PCWMakeButton(NSString *title) {
     PCWConfigSetObject(@"copyToPasteboard", @(YES));
     PCWConfigSetObject(@"hudWidth", @(190.0));
     PCWConfigSetObject(@"hudHeight", @(38.0));
-    PCWConfigSetObject(@"hudHorizontalOffset", @(0.0));
     PCWConfigSetObject(@"hudVerticalOffset", @(10.0));
     PCWConfigSetObject(@"hudTextColor", @"058A38FF");
     PCWConfigSetObject(@"hudBackgroundColor", @"FFFFFFF2");

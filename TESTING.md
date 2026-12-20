@@ -1,12 +1,12 @@
-# 测试说明（2.6.0）
+# 测试说明（2.7.0）
 
 ## 安装
 1. 卸载旧版 ScrollshotCC，Respring。
-2. roothide 安装 `ScrollshotCC-2.6.0-roothide.deb`；rootless 安装 `ScrollshotCC-2.6.0-rootless.deb`。
+2. roothide 安装 `ScrollshotCC-2.7.0-roothide.deb`；rootless 安装 `ScrollshotCC-2.7.0-rootless.deb`。
 3. Respring。
 
 ## 设置页
-打开系统「设置 → 滚动长截图CC」。顶部显示新图标、作者 Ntonia、版本号 2.6.0。
+打开系统「设置 → 滚动长截图CC」。顶部显示新图标、作者 Ntonia、版本号 2.7.0。
 可调项：停止滚动后自动保存（1–5s）、进入键盘粘贴板、运行弹窗（宽度/高度/水平/垂直位置/文字颜色/背景颜色）、套壳模板（10 种）、图标大小与素材。
 
 ## 运行流程

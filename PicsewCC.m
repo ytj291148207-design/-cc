@@ -161,11 +161,10 @@ static void PCWHUDApplySettings(void) {
     if (!gPCWHUDPill || !gPCWHUDLabel) return;
     CGFloat width = fmax(120.0, fmin(340.0, PCWConfigDouble(@"hudWidth", 190.0)));
     CGFloat height = fmax(28.0, fmin(72.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat dx = fmax(-140.0, fmin(140.0, PCWConfigDouble(@"hudHorizontalOffset", 0.0)));
     CGFloat top = fmax(0.0, fmin(220.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     gPCWHUDWidthConstraint.constant = width;
     gPCWHUDHeightConstraint.constant = height;
-    gPCWHUDCenterXConstraint.constant = dx;
+    gPCWHUDCenterXConstraint.constant = 0.0;
     gPCWHUDTopConstraint.constant = top;
     UIColor *textColor = PCWHUDColorFromHex(PCWConfigString(@"hudTextColor", @"058A38FF"),
         [UIColor colorWithRed:0.02 green:0.54 blue:0.22 alpha:1.0]);
