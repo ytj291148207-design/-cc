@@ -65,6 +65,7 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
 @property(nonatomic) NSInteger width;
 @property(nonatomic) NSInteger height;
 @property(nonatomic) NSInteger distance;
+@property(nonatomic) NSInteger totalRows;
 @property(nonatomic) NSInteger peak;
 @property(nonatomic) NSUInteger count;
 @property(nonatomic) NSInteger badPairs;
@@ -93,6 +94,7 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     self.pageData=grown;
     self.distance+=rows;
     self.peak+=rows;
+    self.totalRows+=rows;
 }
 
 - (BOOL)appendImage:(UIImage *)image {
@@ -100,7 +102,7 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     int w=0,h=0; NSData *frame=SSRGBAData(image,&w,&h);
     if(!frame)return NO;
     if(!self.started) {
-        self.width=w;self.height=h;self.distance=0;self.peak=0;self.count=1;
+        self.width=w;self.height=h;self.distance=0;self.peak=0;self.totalRows=h;self.count=1;
         self.pageData=[frame mutableCopy];self.lastFrameData=frame;
         self.started=YES;self.startTime=CACurrentMediaTime();self.lastMotion=self.startTime;
         return YES;
@@ -118,10 +120,12 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     }
     self.badPairs=0;
     NSInteger next=self.distance+delta;
+    BOOL prepended=NO;
     if(next<0) {
         // Scrolled upward past the first captured row: grow the canvas at the top.
         [self prependRows:-next];
         next=0;
+        prepended=YES;
     }
     const NSInteger maxHeight=11000; // 0.1.3 safety cap; keeps native 4K screenshot buffers bounded
     if(next+h>maxHeight||self.peak-next>h/3)return NO;
@@ -130,14 +134,20 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     self.peak=std::max(self.peak,next);
     NSInteger seam=(h+delta)/2-delta;
     if(seam<0)seam=0;if(seam>h)seam=h;
-    if(next+seam>self.distance+h)return NO;
+    if(!prepended&&next+seam>self.distance+h)return NO;
     size_t needed=(size_t)(next+h)*w*4;
     if(needed>(size_t)maxHeight*w*4)return NO;
     if(self.pageData.length<needed)self.pageData.length=needed;
     uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
     const uint8_t *src=(const uint8_t *)frame.bytes;
-    memcpy(dst+(size_t)(next+seam)*w*4,src+(size_t)seam*w*4,(size_t)(h-seam)*w*4);
+    if(prepended) {
+        // Freshly exposed rows above the old canvas: paint the whole new frame.
+        memcpy(dst,src,(size_t)h*w*4);
+    } else {
+        memcpy(dst+(size_t)(next+seam)*w*4,src+(size_t)seam*w*4,(size_t)(h-seam)*w*4);
+    }
     self.distance=next;self.lastFrameData=frame;self.count++;
+    if(next+h>self.totalRows)self.totalRows=next+h;
     return YES;
 }
 
@@ -148,12 +158,14 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
 }
 
 - (UIImage *)finish {
-    if(!self.started||self.pageData.length<(size_t)self.width*(self.height+self.distance)*4)return nil;
+    NSInteger outRows=self.totalRows>0?self.totalRows:self.height+self.distance;
+    if(outRows>(NSInteger)(self.pageData.length/((size_t)self.width*4)))outRows=(NSInteger)(self.pageData.length/((size_t)self.width*4));
+    if(!self.started||outRows<=0)return nil;
     self.finished=YES;
     CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
     CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,self.pageData.length,SSProviderRelease);
     CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-    CGImageRef cg=CGImageCreate(self.width,(size_t)(self.height+self.distance),8,32,(size_t)self.width*4,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);
+    CGImageRef cg=CGImageCreate(self.width,(size_t)outRows,8,32,(size_t)self.width*4,cs,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);
     CGColorSpaceRelease(cs);CGDataProviderRelease(provider);
     if(!cg)return nil;
     UIImage *result=[UIImage imageWithCGImage:cg scale:1 orientation:UIImageOrientationUp];
