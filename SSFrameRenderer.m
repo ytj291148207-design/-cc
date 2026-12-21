@@ -213,6 +213,18 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
         CGContextDrawImage(ctx, CGRectMake(0, footH + longH, W, y0), top);
         CGImageRelease(top);
     }
+    // 5. Re-draw the top band of the cut-out on top of the screenshot. Its only
+    // opaque pixels are the notch / Dynamic Island, so screenshots no longer
+    // cover the front camera cutout.
+    NSInteger band = MIN((NSInteger)300, screenH / 5);
+    if (band > longH) band = longH;
+    if (band > 0) {
+        CGImageRef cutout = SSCrop(frame, CGRectMake(0, y0, W, band));
+        if (cutout) {
+            CGContextDrawImage(ctx, CGRectMake(0, footH + longH - band, W, band), cutout);
+            CGImageRelease(cutout);
+        }
+    }
 
     CGImageRef out = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
@@ -268,7 +280,7 @@ UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex) {
                 CGContextSaveGState(ctx);
                 CGContextAddPath(ctx, p.CGPath);
                 CGContextClip(ctx);
-                CGContextDrawImage(ctx, CGRectMake(pad, pad, w, h), screenshot.CGImage);
+                [screenshot drawInRect:CGRectMake(pad, pad, w, h)];
                 CGContextRestoreGState(ctx);
             });
         }
@@ -285,7 +297,7 @@ UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex) {
                 CGContextAddPath(ctx, p.CGPath);
                 CGContextSaveGState(ctx);
                 CGContextClip(ctx);
-                CGContextDrawImage(ctx, CGRectMake(pad, pad, w, h), screenshot.CGImage);
+                [screenshot drawInRect:CGRectMake(pad, pad, w, h)];
                 CGContextRestoreGState(ctx);
             });
         }
@@ -300,7 +312,7 @@ UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex) {
                 CGRect r = CGRectMake(pad, pad, w, h);
                 CGContextFillRect(ctx, r);
                 CGContextSetShadowWithColor(ctx, CGSizeZero, 0, NULL);
-                CGContextDrawImage(ctx, r, screenshot.CGImage);
+                [screenshot drawInRect:r];
             });
         }
         default:

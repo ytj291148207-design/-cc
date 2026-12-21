@@ -514,7 +514,8 @@ static UIButton *PCWMakeButton(NSString *title) {
 
     NSInteger template = PCWConfigInteger(@"frameTemplate", SSFrameTemplateNone);
     if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
-    self.selectedTemplate = template;
+    NSString *mockup = PCWConfigString(@"frameMockup", @"");
+    self.selectedTemplate = mockup.length ? -1 : template;
     [self updateTemplateButtons];
     [self updateMockupButton];
 }
@@ -659,7 +660,7 @@ static UIButton *PCWMakeButton(NSString *title) {
 - (void)updateTemplateButtons {
     for (UIButton *button in self.templateButtons) {
         NSInteger index = button.tag;
-        BOOL selected = index == self.selectedTemplate;
+        BOOL selected = (self.selectedTemplate >= 0 && index == self.selectedTemplate);
         NSString *title = [NSString stringWithFormat:@"%@ %@", selected ? @"●" : @"○", SSFrameTemplateName(index)];
         [button setTitle:title forState:UIControlStateNormal];
         [button setTitleColor:selected ? UIColor.systemBlueColor : UIColor.labelColor forState:UIControlStateNormal];
