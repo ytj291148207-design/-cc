@@ -97,7 +97,12 @@ static NSInteger SSTopInsetRows(NSInteger h) {
         if(sb>0) rows=(NSInteger)llround(sb*scale);
     } @catch (__unused NSException *e) {}
     if(rows<=0) rows=(NSInteger)llround(h*0.058);
-    if(rows>h/5) rows=h/5;
+    // Reserve the whole fixed top chrome (status bar + navigation bar/search
+    // field), not just the status bar. Otherwise fast scrolls copy the fixed
+    // navigation bar into the middle of the stitched image.
+    NSInteger chrome=(NSInteger)llround(h*0.25);
+    if(chrome>rows) rows=chrome;
+    if(rows>h/3) rows=h/3;
     return rows;
 }
 
