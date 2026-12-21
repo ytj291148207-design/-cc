@@ -233,7 +233,7 @@ static UIButton *PCWMakeButton(NSString *title) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"滚动长截图CC";
+    self.title = @"滚动长截图";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
 
     self.backgroundGradient = [CAGradientLayer layer];
@@ -289,7 +289,7 @@ static UIButton *PCWMakeButton(NSString *title) {
     iconView.layer.masksToBounds = YES;
     [iconView.widthAnchor constraintEqualToConstant:74.0].active = YES;
     [iconView.heightAnchor constraintEqualToConstant:74.0].active = YES;
-    UILabel *headerTitle = PCWMakeLabel(@"滚动长截图CC", [UIFont systemFontOfSize:23.0 weight:UIFontWeightBold], UIColor.labelColor);
+    UILabel *headerTitle = PCWMakeLabel(@"滚动长截图", [UIFont systemFontOfSize:23.0 weight:UIFontWeightBold], UIColor.labelColor);
     headerTitle.textAlignment = NSTextAlignmentCenter;
     UILabel *headerMeta = PCWMakeLabel([NSString stringWithFormat:@"作者：Ntonia    版本：%@", version],
         [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);

@@ -11,15 +11,15 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>ScrollshotCCPrefs</string>
+	<string>滚动长截图</string>
 	<key>CFBundleDisplayName</key>
-	<string>滚动长截图CC</string>
+	<string>滚动长截图</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.8.2</string>
+	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>282</string>
+	<string>100</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>NSPrincipalClass</key>

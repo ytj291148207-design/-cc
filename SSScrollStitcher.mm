@@ -68,6 +68,8 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
 @property(nonatomic) NSInteger distance;
 @property(nonatomic) NSInteger totalRows;
 @property(nonatomic) NSInteger peak;
+@property(nonatomic) NSInteger topInset;
+@property(nonatomic,strong) NSData *topStrip;
 @property(nonatomic) NSUInteger count;
 @property(nonatomic) NSInteger badPairs;
 @property(nonatomic) BOOL started;
@@ -84,6 +86,41 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
 @implementation SSScrollStitcher
 - (NSUInteger)frameCount{return self.count;}
 - (NSInteger)contentDistance{return self.distance;}
+
+static NSInteger SSTopInsetRows(NSInteger h) {
+    NSInteger rows=0;
+    @try {
+        UIApplication *app=[UIApplication sharedApplication];
+        CGFloat sb=app.statusBarFrame.size.height;
+        CGFloat scale=UIScreen.mainScreen.nativeScale;
+        if(scale<=0) scale=UIScreen.mainScreen.scale;
+        if(sb>0) rows=(NSInteger)llround(sb*scale);
+    } @catch (__unused NSException *e) {}
+    if(rows<=0) rows=(NSInteger)llround(h*0.058);
+    if(rows>h/5) rows=h/5;
+    return rows;
+}
+
+- (void)resetCanvasWithFrame:(NSData *)frame width:(int)w height:(int)h {
+    size_t rowBytes=(size_t)w*4;
+    NSInteger inset=self.topInset;
+    NSMutableData *canvas=[NSMutableData dataWithLength:(size_t)h*rowBytes];
+    if(inset<h) {
+        memcpy((uint8_t *)canvas.mutableBytes+(size_t)inset*rowBytes,
+               (const uint8_t *)frame.bytes+(size_t)inset*rowBytes,
+               (size_t)(h-inset)*rowBytes);
+    }
+    self.width=w;self.height=h;self.pageData=canvas;
+    self.topStrip=[frame subdataWithRange:NSMakeRange(0,(NSUInteger)inset*rowBytes)];
+}
+
+- (void)paintTopStrip {
+    if(self.topInset<=0||!self.topStrip||self.width<=0)return;
+    size_t rowBytes=(size_t)self.width*4;
+    size_t bytes=MIN(self.topStrip.length,rowBytes*(NSUInteger)self.topInset);
+    if(bytes>self.pageData.length)bytes=self.pageData.length;
+    if(bytes>0) memcpy(self.pageData.mutableBytes,self.topStrip.bytes,bytes);
+}
 
 - (BOOL)prependRows:(NSInteger)rows {
     if(rows<=0||self.width<=0)return NO;
@@ -103,8 +140,10 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     int w=0,h=0; NSData *frame=SSRGBAData(image,&w,&h);
     if(!frame)return NO;
     if(!self.started) {
-        self.width=w;self.height=h;self.distance=0;self.peak=0;self.totalRows=h;self.count=1;
-        self.pageData=[frame mutableCopy];self.lastFrameData=frame;
+        self.topInset=SSTopInsetRows(h);
+        self.distance=0;self.peak=0;self.totalRows=h;self.count=1;
+        [self resetCanvasWithFrame:frame width:w height:h];
+        self.lastFrameData=frame;
         self.started=YES;self.startTime=CACurrentMediaTime();self.lastMotion=self.startTime;
         return YES;
     }
@@ -114,7 +153,9 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     if(quality<0.79||abs(delta)<std::max(2,h/1200)) {
         self.badPairs++;
         if(self.distance<4&&self.badPairs>=5) {
-            self.pageData=[frame mutableCopy];self.lastFrameData=frame;self.badPairs=0;self.count++;
+            [self resetCanvasWithFrame:frame width:w height:h];
+            self.distance=0;self.totalRows=h;self.peak=0;
+            self.lastFrameData=frame;self.badPairs=0;self.count++;
             return YES;
         }
         return NO;
@@ -126,25 +167,38 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     if(delta>0) {
         seam=(h+delta)/2-delta;
         if(seam<0)seam=0;if(seam>h)seam=h;
+        if(seam<self.topInset)seam=self.topInset;
     }
     CFTimeInterval now=CACurrentMediaTime();
     if(abs(delta)>6){self.lastMotion=now;self.hasMotion=YES;}
     NSInteger next=self.distance+delta;
     if(delta<0) {
-        // Reverse scroll: content moved down. New frame is above the last one.
+        // Reverse scroll: content moved down. New frame top is above last frame.
+        size_t rowBytes=(size_t)w*4;
         if(next<0) {
             NSInteger rows=-next;
             if(self.totalRows+rows>maxHeight)return NO;
             if(![self prependRows:rows])return NO;
             next=0;
-            // Only the freshly exposed top rows are new; the rest of the frame
-            // overlaps content already stored in the canvas.
-            size_t rowBytes=(size_t)w*4;
-            uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
-            memcpy(dst,(const uint8_t *)frame.bytes,(size_t)rows*rowBytes);
+            // Remember the status bar from the new top-most frame. The actual
+            // canvas rows behind the bar stay blank and get filled by later
+            // frames once they scroll below the bar.
+            self.topStrip=[frame subdataWithRange:NSMakeRange(0,(NSUInteger)self.topInset*rowBytes)];
         }
-        // Within the captured canvas: existing pixels stay, just track position.
+        size_t needed=(size_t)(next+h)*rowBytes;
+        if(needed>(size_t)maxHeight*rowBytes)return NO;
+        if(self.pageData.length<needed)self.pageData.length=needed;
+        uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
+        const uint8_t *src=(const uint8_t *)frame.bytes;
+        NSInteger valid=h-self.topInset;
+        if(valid>0) {
+            // Only rows below the status bar hold real page content. Writing
+            // them over the canvas also repairs blank rows left by prepends.
+            memcpy(dst+(size_t)(next+self.topInset)*rowBytes,
+                   src+(size_t)self.topInset*rowBytes,(size_t)valid*rowBytes);
+        }
         self.distance=next;self.lastFrameData=frame;self.count++;
+        if(next+h>self.totalRows)self.totalRows=next+h;
         return YES;
     }
     // Normal downward scroll: extend the canvas at the bottom.
@@ -172,6 +226,7 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
     NSInteger outRows=self.totalRows>0?self.totalRows:self.height+self.distance;
     if(outRows>(NSInteger)(self.pageData.length/((size_t)self.width*4)))outRows=(NSInteger)(self.pageData.length/((size_t)self.width*4));
     if(!self.started||outRows<=0)return nil;
+    [self paintTopStrip];
     self.finished=YES;
     CFTypeRef owner=(__bridge_retained CFTypeRef)self.pageData;
     CGDataProviderRef provider=CGDataProviderCreateWithData((void *)owner,self.pageData.bytes,self.pageData.length,SSProviderRelease);

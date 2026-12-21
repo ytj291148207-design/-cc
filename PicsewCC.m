@@ -35,7 +35,6 @@ extern UIImage *_UICreateScreenUIImage(void);
 }
 @end
 
-static NSString * const kPCWSettingsPath = @"/var/mobile/Library/Preferences/com.minis.scrollshotcc.plist";
 static NSString * const kPCWIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
 static const char kPCWIconChangedNotification[] = "com.minis.picsewcc.iconchanged";
 static const CGFloat kPCWTileCanvasSize = 56.0;

@@ -1,8 +1,11 @@
 #import "PCWConfig.h"
 
-NSString *const PCWConfigDomain = @"com.minis.scrollshotcc";
-NSString *const PCWConfigPath = @"/var/mobile/Library/Preferences/com.minis.scrollshotcc.plist";
-static NSString *const kLegacyPath = @"/var/mobile/Library/Preferences/com.minis.picsewcc.plist";
+NSString *const PCWConfigDomain = @"com.ntonia.scrollshotcc";
+NSString *const PCWConfigPath = @"/var/mobile/Library/Preferences/com.ntonia.scrollshotcc.plist";
+static NSArray<NSString *> *PCWLegacyPaths(void) {
+    return @[@"/var/mobile/Library/Preferences/com.minis.scrollshotcc.plist",
+             @"/var/mobile/Library/Preferences/com.minis.picsewcc.plist"];
+}
 
 static NSDictionary *PCWFileDictionary(NSString *path) {
     id value = [NSDictionary dictionaryWithContentsOfFile:path];
@@ -18,8 +21,10 @@ static NSDictionary *PCWDaemonDictionary(void) {
 
 NSMutableDictionary *PCWConfigDictionary(void) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
-    NSDictionary *legacy = PCWFileDictionary(kLegacyPath);
-    if (legacy) [result addEntriesFromDictionary:legacy]; // migration from Picsew-cc prefs
+    for (NSString *legacyPath in PCWLegacyPaths()) {
+        NSDictionary *legacy = PCWFileDictionary(legacyPath);
+        if (legacy) [result addEntriesFromDictionary:legacy]; // migrate old prefs
+    }
     NSDictionary *daemon = PCWDaemonDictionary();
     if (daemon) [result addEntriesFromDictionary:daemon];
     NSDictionary *file = PCWFileDictionary(PCWConfigPath);

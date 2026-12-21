@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>滚动长截图CC</string>
+	<string>滚动长截图</string>
 	<key>CFBundleDisplayName</key>
-	<string>滚动长截图CC</string>
+	<string>滚动长截图</string>
 	<key>CFBundleExecutable</key>
 	<string>PicsewCC</string>
 	<key>CFBundleIdentifier</key>
@@ -49,9 +49,9 @@
 		<integer>2</integer>
 	</array>
 	<key>CFBundleShortVersionString</key>
-	<string>2.8.2</string>
+	<string>1.0</string>
 	<key>CFBundleVersion</key>
-	<string>282</string>
+	<string>100</string>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>NSPrincipalClass</key>
