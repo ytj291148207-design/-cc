@@ -52,7 +52,7 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
         if(score>quality){quality=score;best=dy;}
     };
     int coarse=std::max(2,h/640);
-    for(int d=-h/14;d<h*60/100;d+=coarse)test(d,std::max(2,h/320),std::max(8,w/90));
+    for(int d=-h*60/100;d<h*60/100;d+=coarse)test(d,std::max(2,h/320),std::max(8,w/90));
     int center=best;quality=-2;
     int refine=std::max(1,h/1800);
     for(int d=center-3*refine;d<=center+3*refine;d+=refine)test(d,std::max(1,h/720),std::max(6,w/120));
@@ -83,6 +83,18 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
 - (NSUInteger)frameCount{return self.count;}
 - (NSInteger)contentDistance{return self.distance;}
 
+- (void)prependRows:(NSInteger)rows {
+    if(rows<=0||self.width<=0)return;
+    size_t rowBytes=(size_t)self.width*4;
+    size_t oldLen=self.pageData.length;
+    NSMutableData *grown=[NSMutableData dataWithLength:oldLen+(size_t)rows*rowBytes];
+    if(!grown)return;
+    memcpy((uint8_t *)grown.mutableBytes+(size_t)rows*rowBytes,self.pageData.bytes,oldLen);
+    self.pageData=grown;
+    self.distance+=rows;
+    self.peak+=rows;
+}
+
 - (BOOL)appendImage:(UIImage *)image {
     if(self.finished||!image.CGImage)return NO;
     int w=0,h=0; NSData *frame=SSRGBAData(image,&w,&h);
@@ -105,7 +117,12 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
         return NO;
     }
     self.badPairs=0;
-    NSInteger next=std::max((NSInteger)0,self.distance+delta);
+    NSInteger next=self.distance+delta;
+    if(next<0) {
+        // Scrolled upward past the first captured row: grow the canvas at the top.
+        [self prependRows:-next];
+        next=0;
+    }
     const NSInteger maxHeight=11000; // 0.1.3 safety cap; keeps native 4K screenshot buffers bounded
     if(next+h>maxHeight||self.peak-next>h/3)return NO;
     CFTimeInterval now=CACurrentMediaTime();

@@ -8,12 +8,10 @@ static NSBundle *SSResourceBundle(void) {
     static NSBundle *bundle = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSArray *candidates = @[NSStringFromClass(NSClassFromString(@"PicsewCC")),
-                               NSStringFromClass(NSClassFromString(@"PCWSettingsController"))];
-        for (NSString *name in candidates) {
-            if (name.length == 0) continue;
+        NSArray *classNames = @[@"PicsewCC", @"PCWSettingsController"];
+        for (NSString *name in classNames) {
             Class cls = NSClassFromString(name);
-            if (!cls) continue;
+            if (!cls) continue;   // class not loaded in this process
             NSBundle *b = [NSBundle bundleForClass:cls];
             if ([b pathForResource:@"manifest" ofType:@"json" inDirectory:kSSMockupDir]) {
                 bundle = b;
@@ -176,45 +174,44 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     CGColorSpaceRelease(cs);
     if (!ctx) return screenshot;
 
-    // Flip so y=0 is the top edge, matching the frame image coordinates.
-    CGContextTranslateCTM(ctx, 0, outH);
-    CGContextScaleCTM(ctx, 1, -1);
+    // CoreGraphics bitmap context: origin bottom-left, y grows upward. The
+    // composited strip is laid out bottom-up so every CGImage draws upright.
     CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
     CGContextFillRect(ctx, CGRectMake(0, 0, W, outH));
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
 
-    // 1. Frame head (camera island area).
-    if (y0 > 0) {
-        CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, y0));
-        CGContextDrawImage(ctx, CGRectMake(0, 0, W, y0), top);
-        CGImageRelease(top);
+    NSInteger footH = H - y1;
+    // 1. Frame foot (home indicator area), bottom of the output.
+    if (footH > 0) {
+        CGImageRef bottom = SSCrop(frame, CGRectMake(0, y1, W, footH));
+        CGContextDrawImage(ctx, CGRectMake(0, 0, W, footH), bottom);
+        CGImageRelease(bottom);
     }
     // 2. Side rails: stretch a thin strip that contains only the metal edges.
     NSInteger stripY = y0 + MIN(10, MAX(1, screenH / 8));
-    NSInteger stripH = MIN(12, H - stripY - (H - y1) - 1);
+    NSInteger stripH = MIN(12, H - stripY - footH - 1);
     if (stripH < 2) stripH = 2;
     CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
     CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-    CGContextDrawImage(ctx, CGRectMake(0, y0, W, longH), rails);
+    CGContextDrawImage(ctx, CGRectMake(0, footH, W, longH), rails);
     CGImageRelease(rails);
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
 
     // 3. Screenshot inside the cut-out, clipped to the rounded screen shape.
     CGFloat radius = SSHoleRadius(frame, x0, y0, x1, screenH);
     CGContextSaveGState(ctx);
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, y0, screenW, longH)
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, footH, screenW, longH)
                                                        cornerRadius:radius];
     CGContextAddPath(ctx, path.CGPath);
     CGContextClip(ctx);
-    CGContextDrawImage(ctx, CGRectMake(x0, y0, screenW, longH), shot);
+    CGContextDrawImage(ctx, CGRectMake(x0, footH, screenW, longH), shot);
     CGContextRestoreGState(ctx);
 
-    // 4. Frame foot (home indicator area).
-    NSInteger footH = H - y1;
-    if (footH > 0) {
-        CGImageRef bottom = SSCrop(frame, CGRectMake(0, y1, W, footH));
-        CGContextDrawImage(ctx, CGRectMake(0, y0 + longH, W, footH), bottom);
-        CGImageRelease(bottom);
+    // 4. Frame head (camera island area), top of the output.
+    if (y0 > 0) {
+        CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, y0));
+        CGContextDrawImage(ctx, CGRectMake(0, footH + longH, W, y0), top);
+        CGImageRelease(top);
     }
 
     CGImageRef out = CGBitmapContextCreateImage(ctx);
