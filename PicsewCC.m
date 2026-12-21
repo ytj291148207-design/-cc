@@ -431,10 +431,10 @@ static void PCWTick(void) {
             dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration) PCWFinishCapture(); });
             return;
         }
-        if (gPCWFrameCount >= 12) dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration) PCWFinishCapture(); });
+        if (gPCWFrameCount >= 60) dispatch_async(dispatch_get_main_queue(), ^{ if(generation==gPCWStartGeneration) PCWFinishCapture(); });
         if (!accepted && gPCWFrameCount==0) NSLog(@"[ScrollshotCC] waiting for scroll overlap");
     });
-    if (now - gPCWFirstTick > 30.0) PCWFinishCapture();
+    if (now - gPCWFirstTick > 120.0) PCWFinishCapture();
 }
 
 static void PCWStartCapture(void) {

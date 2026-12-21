@@ -20,3 +20,9 @@
 log stream --style compact --predicate 'eventMessage CONTAINS "ScrollshotCC"'
 ```
 关注 `setting hudWidth=...`、`framed template=...`、`lossless PNG Photos saved=1`、`copied to general pasteboard`。
+
+## 2.8.2 补充测试
+
+- 图标：Sileo 包与管理界面显示 P 图标；控制中心磁贴为透明底白色半透明几何 logo。
+- 向上滚动：打开页面停在靠下位置，点 CC，手指向上滑（内容向下走），静止等待自动结束；检查长图顶部是否为后捕获内容。
+- 自动结束：滚动期间不会在 12 帧左右被截断；停止滚动超过设定的空闲秒数才结束。最长 120 秒 / 60 帧。

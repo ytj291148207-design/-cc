@@ -36,7 +36,8 @@ static int SSFindOffset(const uint8_t *a,const uint8_t *b,int w,int h,double &qu
     auto test=[&](int dy,int rowStep,int colStep) {
         double sx=0,sy=0,sxx=0,syy=0,sxy=0,n=0;
         int top=std::max(h*16/100,h*16/100-dy);
-        int end=std::min(top+h*32/100,h*89/100-dy);
+        int end=std::min(std::min(top+h*32/100,h*89/100),h-dy);
+        if(end<=top)return;
         for(int y=top;y<end;y+=rowStep) {
             const uint8_t *pa=a+(size_t)(y+dy)*w*4;
             const uint8_t *pb=b+(size_t)y*w*4;
@@ -84,17 +85,17 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
 - (NSUInteger)frameCount{return self.count;}
 - (NSInteger)contentDistance{return self.distance;}
 
-- (void)prependRows:(NSInteger)rows {
-    if(rows<=0||self.width<=0)return;
+- (BOOL)prependRows:(NSInteger)rows {
+    if(rows<=0||self.width<=0)return NO;
     size_t rowBytes=(size_t)self.width*4;
     size_t oldLen=self.pageData.length;
     NSMutableData *grown=[NSMutableData dataWithLength:oldLen+(size_t)rows*rowBytes];
-    if(!grown)return;
+    if(!grown)return NO;
     memcpy((uint8_t *)grown.mutableBytes+(size_t)rows*rowBytes,self.pageData.bytes,oldLen);
     self.pageData=grown;
     self.distance+=rows;
-    self.peak+=rows;
     self.totalRows+=rows;
+    return YES;
 }
 
 - (BOOL)appendImage:(UIImage *)image {
@@ -119,33 +120,43 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
         return NO;
     }
     self.badPairs=0;
-    NSInteger next=self.distance+delta;
-    BOOL prepended=NO;
-    if(next<0) {
-        // Scrolled upward past the first captured row: grow the canvas at the top.
-        [self prependRows:-next];
-        next=0;
-        prepended=YES;
+    const NSInteger maxHeight=11000; // safety cap
+    NSInteger seam=0;
+    if(delta>=h||-delta>=h)return NO;       // no overlap between frames
+    if(delta>0) {
+        seam=(h+delta)/2-delta;
+        if(seam<0)seam=0;if(seam>h)seam=h;
     }
-    const NSInteger maxHeight=11000; // 0.1.3 safety cap; keeps native 4K screenshot buffers bounded
-    if(next+h>maxHeight||self.peak-next>h/3)return NO;
     CFTimeInterval now=CACurrentMediaTime();
-    if(next>self.peak+3||abs(delta)>6){self.lastMotion=now;self.hasMotion=YES;}
+    if(abs(delta)>6){self.lastMotion=now;self.hasMotion=YES;}
+    NSInteger next=self.distance+delta;
+    if(delta<0) {
+        // Reverse scroll: content moved down. New frame is above the last one.
+        if(next<0) {
+            NSInteger rows=-next;
+            if(self.totalRows+rows>maxHeight)return NO;
+            if(![self prependRows:rows])return NO;
+            next=0;
+            // Only the freshly exposed top rows are new; the rest of the frame
+            // overlaps content already stored in the canvas.
+            size_t rowBytes=(size_t)w*4;
+            uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
+            memcpy(dst,(const uint8_t *)frame.bytes,(size_t)rows*rowBytes);
+        }
+        // Within the captured canvas: existing pixels stay, just track position.
+        self.distance=next;self.lastFrameData=frame;self.count++;
+        return YES;
+    }
+    // Normal downward scroll: extend the canvas at the bottom.
+    if(next+h>maxHeight)return NO;
     self.peak=std::max(self.peak,next);
-    NSInteger seam=(h+delta)/2-delta;
-    if(seam<0)seam=0;if(seam>h)seam=h;
-    if(!prepended&&next+seam>self.distance+h)return NO;
+    if(next+seam>self.distance+h)return NO;
     size_t needed=(size_t)(next+h)*w*4;
     if(needed>(size_t)maxHeight*w*4)return NO;
     if(self.pageData.length<needed)self.pageData.length=needed;
     uint8_t *dst=(uint8_t *)self.pageData.mutableBytes;
     const uint8_t *src=(const uint8_t *)frame.bytes;
-    if(prepended) {
-        // Freshly exposed rows above the old canvas: paint the whole new frame.
-        memcpy(dst,src,(size_t)h*w*4);
-    } else {
-        memcpy(dst+(size_t)(next+seam)*w*4,src+(size_t)seam*w*4,(size_t)(h-seam)*w*4);
-    }
+    memcpy(dst+(size_t)(next+seam)*w*4,src+(size_t)seam*w*4,(size_t)(h-seam)*w*4);
     self.distance=next;self.lastFrameData=frame;self.count++;
     if(next+h>self.totalRows)self.totalRows=next+h;
     return YES;
@@ -154,7 +165,7 @@ static void SSProviderRelease(void *info,const void *data,size_t size) {
 - (BOOL)shouldAutoStop {
     if(!self.hasMotion)return NO;
     NSTimeInterval idle = self.idleTimeout > 0 ? self.idleTimeout : 2.3;
-    return CACurrentMediaTime()-self.lastMotion>idle || CACurrentMediaTime()-self.startTime>20.0;
+    return CACurrentMediaTime()-self.lastMotion>idle || CACurrentMediaTime()-self.startTime>120.0;
 }
 
 - (UIImage *)finish {
