@@ -159,9 +159,9 @@ static UIColor *PCWHUDColorFromHex(NSString *hex, UIColor *fallback) {
 
 static void PCWHUDApplySettings(void) {
     if (!gPCWHUDPill || !gPCWHUDLabel) return;
-    CGFloat width = fmax(120.0, fmin(340.0, PCWConfigDouble(@"hudWidth", 190.0)));
-    CGFloat height = fmax(28.0, fmin(72.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat top = fmax(0.0, fmin(220.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
+    CGFloat width = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
+    CGFloat height = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
+    CGFloat top = fmax(0.0, fmin(50.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     gPCWHUDWidthConstraint.constant = width;
     gPCWHUDHeightConstraint.constant = height;
     gPCWHUDCenterXConstraint.constant = 0.0;
@@ -174,7 +174,7 @@ static void PCWHUDApplySettings(void) {
     gPCWHUDPill.layer.cornerRadius = height / 2.0;
     gPCWHUDPill.layer.borderColor = [textColor colorWithAlphaComponent:0.35].CGColor;
     gPCWHUDLabel.textColor = textColor;
-    gPCWHUDLabel.font = [UIFont systemFontOfSize:fmax(11.0, fmin(17.0, height * 0.36))
+    gPCWHUDLabel.font = [UIFont systemFontOfSize:fmax(8.0, fmin(16.0, height * 0.38))
                                          weight:UIFontWeightSemibold];
 }
 
@@ -340,8 +340,14 @@ static void PCWFinishCapture(void) {
         NSError *err = nil;
         UIImage *image = nil;
         if (gPCWAccumulator && gPCWFrameCount >= 2) image = [gPCWAccumulator finish];
-        if (image && gPCWFrameTemplate != SSFrameTemplateNone) {
-            image = SSApplyFrameTemplate(image, gPCWFrameTemplate);
+        if (image) {
+            NSString *mockup = PCWConfigString(@"frameMockup", @"");
+            if (mockup.length) {
+                image = SSApplyMockupFrame(image, mockup);
+                NSLog(@"[ScrollshotCC] applied real mockup %@", mockup);
+            } else if (gPCWFrameTemplate != SSFrameTemplateNone) {
+                image = SSApplyFrameTemplate(image, gPCWFrameTemplate);
+            }
         }
         gPCWAccumulator = nil;
         dispatch_async(dispatch_get_main_queue(), ^{

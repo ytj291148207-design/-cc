@@ -4,21 +4,21 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, SSFrameTemplate) {
     SSFrameTemplateNone = 0,
-    SSFrameTemplateiPhoneBlack = 1,
-    SSFrameTemplateiPhoneSilver = 2,
-    SSFrameTemplateiPhoneGold = 3,
-    SSFrameTemplateiPhoneBlue = 4,
-    SSFrameTemplateiPadSpaceGray = 5,
-    SSFrameTemplateiPadSilver = 6,
-    SSFrameTemplateCard = 7,
-    SSFrameTemplateNeon = 8,
-    SSFrameTemplatePaper = 9,
-    SSFrameTemplateCount = 10
+    SSFrameTemplateCard = 1,
+    SSFrameTemplateNeon = 2,
+    SSFrameTemplatePaper = 3,
+    SSFrameTemplateCount = 4
 };
 
 NSString *SSFrameTemplateName(NSInteger templateIndex);
-/// Draws a device / card bezel around the stitched screenshot. Screenshot pixels
-/// are copied 1:1 without resampling. Returns the original image for template 0.
 UIImage *SSApplyFrameTemplate(UIImage *screenshot, NSInteger templateIndex);
+
+/// Sorted manifest entries of the real (decrypted) Picsew device mockups.
+NSArray<NSDictionary *> *SSMockupList(void);
+NSString *SSMockupDisplayName(NSDictionary *item);
+UIImage *_Nullable SSMockupThumbnail(NSString *fileName);
+/// Applies a real device mockup. The frame is stretched vertically so a long
+/// screenshot fits inside the screen cut-out without distortion.
+UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName);
 
 NS_ASSUME_NONNULL_END

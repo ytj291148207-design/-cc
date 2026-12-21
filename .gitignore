@@ -7,3 +7,6 @@ dist/
 *.o
 *.d
 .DS_Store
+
+Resources/Mockups/
+PrefsResources/Mockups/

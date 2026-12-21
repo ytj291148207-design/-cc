@@ -1,6 +1,6 @@
 Package: com.minis.scrollshotcc
 Name: 滚动长截图CC
-Version: 2.7.1
+Version: 2.8.0
 Architecture: iphoneos-arm
 Description: 自带算法的滚动长截图控制中心模块；SpringBoard 全屏采集，无需打开目标 App，直接写入照片图库。
 Icon: https://raw.githubusercontent.com/ytj291148207-design/-cc/main/icons/ScrollshotCC.png

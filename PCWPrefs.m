@@ -6,6 +6,7 @@
 #import <notify.h>
 #import <QuartzCore/QuartzCore.h>
 #import "PCWConfig.h"
+#import "SSMockupPicker.h"
 #import "SSFrameRenderer.h"
 
 static NSString * const kPCWLegacyIconDirectory = @"/var/mobile/Library/Preferences/PicsewCC";
@@ -115,6 +116,7 @@ static UIColor *PCWContrastColor(UIColor *color) {
 @property(nonatomic, strong) UISlider *idleSlider;
 @property(nonatomic, strong) UISwitch *pasteboardSwitch;
 @property(nonatomic, strong) NSArray<UIButton *> *templateButtons;
+@property(nonatomic, strong) UIButton *mockupButton;
 @property(nonatomic) NSInteger selectedTemplate;
 
 @property(nonatomic, strong) UIView *hudPreviewPill;
@@ -365,8 +367,8 @@ static UIButton *PCWMakeButton(NSString *title) {
     self.hudWidthLabel = PCWMakeLabel(@"弹窗宽度：190 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
     [hudCard addArrangedSubview:self.hudWidthLabel];
     self.hudWidthSlider = [UISlider new];
-    self.hudWidthSlider.minimumValue = 140.0f;
-    self.hudWidthSlider.maximumValue = 340.0f;
+    self.hudWidthSlider.minimumValue = 50.0f;
+    self.hudWidthSlider.maximumValue = 200.0f;
     self.hudWidthSlider.continuous = YES;
     [self.hudWidthSlider addTarget:self action:@selector(hudWidthChanged:) forControlEvents:UIControlEventValueChanged];
     [hudCard addArrangedSubview:self.hudWidthSlider];
@@ -374,8 +376,8 @@ static UIButton *PCWMakeButton(NSString *title) {
     self.hudHeightLabel = PCWMakeLabel(@"弹窗高度：38 pt", [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline], UIColor.secondaryLabelColor);
     [hudCard addArrangedSubview:self.hudHeightLabel];
     self.hudHeightSlider = [UISlider new];
-    self.hudHeightSlider.minimumValue = 28.0f;
-    self.hudHeightSlider.maximumValue = 72.0f;
+    self.hudHeightSlider.minimumValue = 10.0f;
+    self.hudHeightSlider.maximumValue = 50.0f;
     self.hudHeightSlider.continuous = YES;
     [self.hudHeightSlider addTarget:self action:@selector(hudHeightChanged:) forControlEvents:UIControlEventValueChanged];
     [hudCard addArrangedSubview:self.hudHeightSlider];
@@ -384,7 +386,7 @@ static UIButton *PCWMakeButton(NSString *title) {
     [hudCard addArrangedSubview:self.hudYLabel];
     self.hudYSlider = [UISlider new];
     self.hudYSlider.minimumValue = 0.0f;
-    self.hudYSlider.maximumValue = 220.0f;
+    self.hudYSlider.maximumValue = 50.0f;
     self.hudYSlider.continuous = YES;
     [self.hudYSlider addTarget:self action:@selector(hudYChanged:) forControlEvents:UIControlEventValueChanged];
     [hudCard addArrangedSubview:self.hudYSlider];
@@ -441,6 +443,18 @@ static UIButton *PCWMakeButton(NSString *title) {
     }
     self.templateButtons = templateButtons;
 
+    // Real Picsew device mockups (decrypted from the app).
+    self.mockupButton = PCWMakeButton(@"真机套壳");
+    self.mockupButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+    self.mockupButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.mockupButton.titleLabel.adjustsFontSizeToFitWidth = YES;
+    self.mockupButton.titleLabel.minimumScaleFactor = 0.7;
+    [self.mockupButton addTarget:self action:@selector(mockupTapped) forControlEvents:UIControlEventTouchUpInside];
+    [frameCard addArrangedSubview:self.mockupButton];
+    UILabel *mockupHint = PCWMakeLabel(@"真机套壳为 Picsew 原版素材（204 款，iPhone / iPad / Apple Watch）。长图会按屏幕宽度缩放并纵向延长机身，不裁切内容。", [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote], UIColor.secondaryLabelColor);
+    mockupHint.numberOfLines = 0;
+    [frameCard addArrangedSubview:mockupHint];
+
     // Card: icon settings.
     UIStackView *iconCard = [self addCardToStack:stack];
     [iconCard addArrangedSubview:PCWMakeLabel(@"磁贴图标素材", [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline], UIColor.labelColor)];
@@ -490,9 +504,9 @@ static UIButton *PCWMakeButton(NSString *title) {
 
     self.pasteboardSwitch.on = PCWConfigInteger(@"copyToPasteboard", 1) != 0;
 
-    CGFloat hudWidth = fmax(140.0, fmin(340.0, PCWConfigDouble(@"hudWidth", 190.0)));
-    CGFloat hudHeight = fmax(28.0, fmin(72.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat hudY = fmax(0.0, fmin(220.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
+    CGFloat hudWidth = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
+    CGFloat hudHeight = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
+    CGFloat hudY = fmax(0.0, fmin(50.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     self.hudWidthSlider.value = (float)hudWidth;
     self.hudHeightSlider.value = (float)hudHeight;
     self.hudYSlider.value = (float)hudY;
@@ -502,6 +516,7 @@ static UIButton *PCWMakeButton(NSString *title) {
     if (template < 0 || template >= SSFrameTemplateCount) template = SSFrameTemplateNone;
     self.selectedTemplate = template;
     [self updateTemplateButtons];
+    [self updateMockupButton];
 }
 
 - (void)hudWidthChanged:(UISlider *)slider {
@@ -526,9 +541,9 @@ static UIButton *PCWMakeButton(NSString *title) {
 }
 
 - (void)updateHUDAppearance {
-    CGFloat width = fmax(140.0, fmin(340.0, PCWConfigDouble(@"hudWidth", 190.0)));
-    CGFloat height = fmax(28.0, fmin(72.0, PCWConfigDouble(@"hudHeight", 38.0)));
-    CGFloat top = fmax(0.0, fmin(220.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
+    CGFloat width = fmax(50.0, fmin(200.0, PCWConfigDouble(@"hudWidth", 190.0)));
+    CGFloat height = fmax(10.0, fmin(50.0, PCWConfigDouble(@"hudHeight", 38.0)));
+    CGFloat top = fmax(0.0, fmin(50.0, PCWConfigDouble(@"hudVerticalOffset", 10.0)));
     self.hudPreviewWidth.constant = width;
     self.hudPreviewHeight.constant = height;
     self.hudPreviewPill.layer.cornerRadius = height / 2.0;
@@ -618,8 +633,28 @@ static UIButton *PCWMakeButton(NSString *title) {
     if (template < 0 || template >= SSFrameTemplateCount) return;
     self.selectedTemplate = template;
     PCWConfigSetObject(@"frameTemplate", @(template));
+    PCWConfigSetObject(@"frameMockup", @"");
     [self updateTemplateButtons];
+    [self updateMockupButton];
 }
+
+- (void)mockupTapped {
+    SSMockupPickerController *picker = [SSMockupPickerController new];
+    [self.navigationController pushViewController:picker animated:YES];
+}
+
+- (void)updateMockupButton {
+    NSString *name = PCWConfigString(@"frameMockup", @"");
+    NSString *title = @"真机套壳：未选择（点击选择机型）";
+    if (name.length) {
+        for (NSDictionary *item in SSMockupList()) {
+            if ([item[@"file"] isEqualToString:name]) { title = [NSString stringWithFormat:@"真机套壳：%@", SSMockupDisplayName(item)]; break; }
+        }
+    }
+    [self.mockupButton setTitle:title forState:UIControlStateNormal];
+    [self.mockupButton setTitleColor:name.length ? UIColor.systemBlueColor : UIColor.labelColor forState:UIControlStateNormal];
+}
+
 
 - (void)updateTemplateButtons {
     for (UIButton *button in self.templateButtons) {
@@ -636,6 +671,7 @@ static UIButton *PCWMakeButton(NSString *title) {
     PCWConfigSetObject(@"iconSize", @(24.0));
     PCWConfigSetObject(@"idleSeconds", @(2.3));
     PCWConfigSetObject(@"frameTemplate", @(SSFrameTemplateNone));
+    PCWConfigSetObject(@"frameMockup", @"");
     PCWConfigSetObject(@"copyToPasteboard", @(YES));
     PCWConfigSetObject(@"hudWidth", @(190.0));
     PCWConfigSetObject(@"hudHeight", @(38.0));
