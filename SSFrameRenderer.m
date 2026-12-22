@@ -187,8 +187,11 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
         CGContextDrawImage(ctx, CGRectMake(0, 0, W, footH), bottom);
         CGImageRelease(bottom);
     }
-    // 2. Side rails: stretch a thin strip that contains only the metal edges.
-    NSInteger stripY = y0 + MIN(10, MAX(1, screenH / 8));
+    // 2. Side rails: stretch a clean strip from the straight middle part of the
+    // frame. A row near y0 falls inside the rounded top corner on most modern
+    // phones, where the metal rail is not at the outer edge yet (sides vanish).
+    NSInteger stripY = item[@"stripY"] ? [item[@"stripY"] integerValue] : (y0 + screenH / 2);
+    if (stripY < y0 + 2 || stripY > y1 - 14) stripY = y0 + screenH / 2;
     NSInteger stripH = MIN(12, H - stripY - footH - 1);
     if (stripH < 2) stripH = 2;
     CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
