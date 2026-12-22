@@ -174,33 +174,22 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     CGColorSpaceRelease(cs);
     if (!ctx) return screenshot;
 
-    // CoreGraphics bitmap context: origin bottom-left, y grows upward. The
-    // composited strip is laid out bottom-up so every CGImage draws upright.
+    // CoreGraphics bitmap context: origin bottom-left, y grows upward.
+    // Layout is computed in top-left output coordinates and converted:
+    //   frame rows 0..topCut          -> static top band (rounded corners + notch)
+    //   frame rows topCut..bottomCut  -> rail strip vertically stretched
+    //   frame rows bottomCut..H       -> static bottom band (rounded corners)
+    NSInteger topCut = item[@"topCut"] ? [item[@"topCut"] integerValue] : y0;
+    NSInteger bottomCut = item[@"bottomCut"] ? [item[@"bottomCut"] integerValue] : y1;
+    if (topCut < y0 || topCut > y1) topCut = y0;
+    if (bottomCut < topCut || bottomCut > y1) bottomCut = y1;
+
     CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
     CGContextFillRect(ctx, CGRectMake(0, 0, W, outH));
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
 
-    NSInteger footH = H - y1;
-    // 1. Frame foot (home indicator area), bottom of the output.
-    if (footH > 0) {
-        CGImageRef bottom = SSCrop(frame, CGRectMake(0, y1, W, footH));
-        CGContextDrawImage(ctx, CGRectMake(0, 0, W, footH), bottom);
-        CGImageRelease(bottom);
-    }
-    // 2. Side rails: stretch a clean strip from the straight middle part of the
-    // frame. A row near y0 falls inside the rounded top corner on most modern
-    // phones, where the metal rail is not at the outer edge yet (sides vanish).
-    NSInteger stripY = item[@"stripY"] ? [item[@"stripY"] integerValue] : (y0 + screenH / 2);
-    if (stripY < y0 + 2 || stripY > y1 - 14) stripY = y0 + screenH / 2;
-    NSInteger stripH = MIN(12, H - stripY - footH - 1);
-    if (stripH < 2) stripH = 2;
-    CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-    CGContextDrawImage(ctx, CGRectMake(0, footH, W, longH), rails);
-    CGImageRelease(rails);
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-
-    // 3. Screenshot inside the cut-out, clipped to the rounded screen shape.
+    CGFloat footH = (CGFloat)(H - y1);
+    // 1. Screenshot inside the cut-out, clipped to the rounded screen shape.
     CGFloat radius = SSHoleRadius(frame, x0, y0, x1, screenH);
     CGContextSaveGState(ctx);
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, footH, screenW, longH)
@@ -210,23 +199,34 @@ UIImage *SSApplyMockupFrame(UIImage *screenshot, NSString *fileName) {
     CGContextDrawImage(ctx, CGRectMake(x0, footH, screenW, longH), shot);
     CGContextRestoreGState(ctx);
 
-    // 4. Frame head (camera island area), top of the output.
-    if (y0 > 0) {
-        CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, y0));
-        CGContextDrawImage(ctx, CGRectMake(0, footH + longH, W, y0), top);
+    // 2. Side rails: stretch a clean straight strip from the frame's middle.
+    NSInteger stripY = item[@"stripY"] ? [item[@"stripY"] integerValue] : (topCut + bottomCut) / 2;
+    if (stripY < topCut || stripY + 12 > bottomCut) stripY = MAX(topCut, (topCut + bottomCut) / 2 - 6);
+    NSInteger stripH = MIN(12, bottomCut - stripY);
+    if (stripH < 2) stripH = 2;
+    NSInteger railTopY = (NSInteger)(outH - (H - bottomCut)); // top-left coord of bottom band
+    NSInteger railL = railTopY - topCut;
+    if (railL > 0) {
+        CGImageRef rails = SSCrop(frame, CGRectMake(0, stripY, W, stripH));
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(H - bottomCut), W, (CGFloat)railL), rails);
+        CGImageRelease(rails);
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    }
+
+    // 3. Static top band over the screenshot: rounded corners + notch / Dynamic Island.
+    if (topCut > 0) {
+        CGImageRef top = SSCrop(frame, CGRectMake(0, 0, W, topCut));
+        CGContextDrawImage(ctx, CGRectMake(0, (CGFloat)(outH - topCut), W, (CGFloat)topCut), top);
         CGImageRelease(top);
     }
-    // 5. Re-draw the top band of the cut-out on top of the screenshot. Its only
-    // opaque pixels are the notch / Dynamic Island, so screenshots no longer
-    // cover the front camera cutout.
-    NSInteger band = MIN((NSInteger)300, screenH / 5);
-    if (band > longH) band = longH;
-    if (band > 0) {
-        CGImageRef cutout = SSCrop(frame, CGRectMake(0, y0, W, band));
-        if (cutout) {
-            CGContextDrawImage(ctx, CGRectMake(0, footH + longH - band, W, band), cutout);
-            CGImageRelease(cutout);
-        }
+
+    // 4. Static bottom band (rounded corners + home indicator).
+    NSInteger bottomH = H - bottomCut;
+    if (bottomH > 0) {
+        CGImageRef bottom = SSCrop(frame, CGRectMake(0, bottomCut, W, bottomH));
+        CGContextDrawImage(ctx, CGRectMake(0, 0, W, (CGFloat)bottomH), bottom);
+        CGImageRelease(bottom);
     }
 
     CGImageRef out = CGBitmapContextCreateImage(ctx);
